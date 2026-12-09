@@ -80,6 +80,34 @@ try {
     check(result.status === 0 && result.out.includes('lint: 0 error(s)') && !result.out.includes('skipped'), `the official validator passes ${result.out}`)
   } else console.log('okf-smoke: python3 with PyYAML not found; official validator not exercised')
 
+  // No minimum number of links: a stable page that links nowhere is fine once an index lists it.
+  writeFileSync(join(kb, 'lonely.md'), '---\ntype: Concept\ntitle: Lonely\ndescription: Links nowhere.\nstatus: stable\nupdated: 2026-12-09\nstale_after: "2027-06-09"\n---\n\n# Lonely\n\nNo links here.\n')
+  result = run(['lint'], kb)
+  check(/WARN: \/lonely\.md: orphan/.test(result.out) && !/outbound/.test(result.out), `an unlisted page is an orphan, and no link count is asked: ${result.out}`)
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `a stable page with no links lints clean once indexed: ${result.out}`)
+  rmSync(join(kb, 'lonely.md'))
+  run(['index'], kb)
+
+  // Saved answers live in queries/, and only they do.
+  writeFileSync(join(kb, 'why-widget.md'), '---\ntype: Query\ntitle: Why does the widget need a gadget?\ndescription: A saved answer.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Why does the widget need a gadget?\n\nSee [Widget](widget.md).\n')
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(/WARN: \/why-widget\.md: a Query page \(saved answer\) belongs in queries\//.test(result.out), `a Query page outside queries/ is flagged: ${result.out}`)
+  result = run(['move', 'why-widget.md', 'queries/'], kb)
+  check(result.status === 0 && existsSync(join(kb, 'queries', 'why-widget.md')), `move into queries/ ${result.out}`)
+  writeFileSync(join(kb, 'queries', 'stray.md'), '---\ntype: Concept\ntitle: Stray\ndescription: Not an answer.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Stray\n')
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(/WARN: \/queries\/stray\.md: only Query pages/.test(result.out) && !/why-widget\.md: a Query/.test(result.out) && !/not in SCHEMA\.md's Folders/.test(result.out), `queries/ is a fixed folder for Query pages only: ${result.out}`)
+  rmSync(join(kb, 'queries', 'stray.md'))
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(result.status === 0 && result.out.includes('0 warning(s)') && readFileSync(join(kb, 'index.md'), 'utf8').includes('[Queries](queries/) - saved answers to real questions') && readFileSync(join(kb, 'queries', 'index.md'), 'utf8').includes('why-widget.md'), `queries/ gets its own index and lints clean: ${result.out}`)
+  rmSync(join(kb, 'queries'), { recursive: true })
+  run(['index'], kb)
+
   // Lint catches what the project rules forbid.
   writeFileSync(join(kb, 'bad.md'), [
     '---', 'type: Concept', 'title: Bad', 'description: Broken.', 'status: active', 'lifecycle: active', 'updated: 2026-12-09', 'stale_after: someday', '---', '', '# Bad', '',

@@ -40,7 +40,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.3'
+export const TOOLCHAIN_VERSION = '2026.12.09.5'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -59,8 +59,12 @@ const SOURCE_FILE_MAX_BYTES = 100 * 1024 * 1024
 const SOURCE_FILE_IGNORE = new Set(['.gitkeep', '.ds_store', 'thumbs.db', 'desktop.ini'])
 /** Folders `init` makes. */
 export const BUNDLE_DIRS: string[] = []
-/** Folders with a fixed meaning: files handed over as-is (never Markdown), and retired pages. Never topic folders. */
-export const FIXED_DIRS = new Set(['sources', 'archive'])
+/** Where saved answers (`type: Query` pages) live, and nothing else. */
+export const QUERY_DIR = 'queries'
+/** Folders with a fixed meaning: saved answers, files handed over as-is (never Markdown), and retired pages. Never topic folders. */
+export const FIXED_DIRS = new Set([QUERY_DIR, 'sources', 'archive'])
+/** How an index describes a fixed folder. */
+const FIXED_DIR_DESCRIPTIONS: Readonly<Record<string, string>> = { [QUERY_DIR]: 'saved answers to real questions', sources: 'files handed over as-is', archive: 'retired pages' }
 /** Above this many pages at the bundle root, lint suggests topic folders. */
 export const FLAT_PAGE_LIMIT = 20
 /** The index sections, in order; other top-level folders follow alphabetically. */
@@ -527,6 +531,13 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       errors.push(`${r}: a source capture page; no capture is kept in git: cite the source by URL in the citing page's sources[].resource (pinned to a commit for a repository file). 'okf.js migrate' replaces captures that carry a source_url with it`)
       continue
     }
+    // Saved answers live in queries/, and only they do (archived ones excepted).
+    if (!archived) {
+      const isQuery = type.toLowerCase() === 'query'
+      const inQueries = top[0] === QUERY_DIR
+      if (isQuery && !inQueries) warnings.push(`${r}: a Query page (saved answer) belongs in ${QUERY_DIR}/; move it with 'okf.js move ${relative(root, page.path).split(sep).join('/')} ${QUERY_DIR}/'`)
+      if (!isQuery && inQueries) warnings.push(`${r}: only Query pages (saved answers) live in ${QUERY_DIR}/; this one is '${type}': move it to the root or a topic folder with 'okf.js move'`)
+    }
     for (const field of ['title', 'description', 'updated']) {
       if (text(page.meta, field) === undefined) warnings.push(`${r}: missing '${field}'`)
     }
@@ -571,16 +582,13 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       for (const tag of tags) if (!tagsKnown.has(tag)) warnings.push(`${r}: tag '${tag}' is not in SCHEMA.md's tag taxonomy`)
     }
 
-    // links
-    let outbound = 0
+    // links (no minimum: a page only has to be reachable, see the orphan check below)
     for (const match of prose.matchAll(LINK_RE)) {
       const target = resolveTarget(match[1] ?? '', page.path, root)
       if (target === undefined) continue
       if (!inside(target, root)) continue
-      outbound += 1
       if (target.endsWith('.md') && !known.has(target) && !RESERVED.has(target.split(sep).at(-1) ?? '') && !existsSync(target)) infos.push(`${r}: link to a not-yet-written page (${match[1] ?? ''})`)
     }
-    if ((status === 'stable' || status === '') && !archived && outbound < 2) warnings.push(`${r}: only ${String(outbound)} outbound bundle link(s); link at least 2 related pages`)
 
     for (const match of prose.matchAll(WIKILINK_RE)) {
       const found = resolveWikilink(match[1] ?? '', byKey, root)
@@ -589,7 +597,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       else warnings.push(`${r}: unexpanded wiki-link [[${match[1] ?? ''}]]; run 'okf.js links' (OKF readers do not follow [[…]])`)
     }
 
-    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no inbound links and not in index.md (run 'okf.js index')`)
+    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no page links to it and no index.md lists it (run 'okf.js index')`)
   }
 
   // Source files kept as-is: cited, dated, and small enough for git.
@@ -669,7 +677,7 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
   }
   const folderEntry = (folder: string, fromDir: string): string => {
     const link = `${posix.relative(fromDir === '' ? '.' : fromDir, folder)}/`
-    return `* [${folderTitle(folder.split('/').at(-1) ?? folder)}](${encodeURI(link)}) - ${described.get(folder) ?? `the pages under ${folder}/`}`
+    return `* [${folderTitle(folder.split('/').at(-1) ?? folder)}](${encodeURI(link)}) - ${described.get(folder) ?? FIXED_DIR_DESCRIPTIONS[folder] ?? `the pages under ${folder}/`}`
   }
   const dirOf = (page: Page): string => posix.dirname(relOf(page.path)).replace(/^\.$/, '')
 
@@ -1048,7 +1056,7 @@ particular to this bundle: its domain, page types, folders, tags and team rules.
 | \`Concept\` | An idea, definition, method, or explanation |
 | \`Entity\` | A concrete nameable thing (person, org, system, dataset, tool) |
 | \`Comparison\` | Structured X-vs-Y |
-| \`Query\` | A filed answer to a real question |
+| \`Query\` | A saved answer to a real question (see *Saved answers* below) |
 | \`Schema\` | This file only |
 
 A page's type is its \`type\` field; folders do not encode it. Add a type here
@@ -1058,8 +1066,9 @@ before its first use (\`okf.js lint\` warns about an unlisted one).
 
 Pages live at the bundle root until the bundle grows. Then they move into
 topic folders: for a code project, one per main module or area, not one per
-type. Only the folders listed here may hold pages, besides \`archive/\` (retired
-pages); \`sources/\` holds no pages, only files handed over as-is. Adding a folder is a
+type. Only the folders listed here may hold pages, besides the fixed ones:
+\`queries/\` (saved answers, \`type: Query\` pages only), \`archive/\` (retired
+pages) and \`sources/\`, which holds no pages, only files handed over as-is. Adding a folder is a
 change to this file, which a person reviews. Move pages with
 \`node scripts/okf.js move <page> <folder>/\`, which repoints every link, then
 run \`index\`: each folder gets its own \`index.md\`.
@@ -1093,8 +1102,16 @@ run \`index\`: each folder gets its own \`index.md\`.
 - **Cite each claim** with a footnote whose label is a \`sources[].id\`
   (\`…excludes tax.[^refund-policy]\`). Pin a repository file a page rests on
   with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
-- **Link** related pages with ordinary relative Markdown links; a stable page
-  links at least two.
+- **Link** related pages with ordinary relative Markdown links where it helps
+  the reader. There is no minimum; a page only must not be an orphan: another
+  page links to it, or an index lists it (\`okf.js index\` does that).
+- **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
+  answer took real work and the user asks to keep it, write it with
+  \`okf-generate\` as a \`type: Query\` page in \`queries/\`, \`status: draft\`: the question as
+  the title, the conclusion first, then the reasoning. Link the pages it drew
+  on and list their own \`sources\` it relies on. It is reviewed like any page;
+  when the answer later becomes a stable fact, fold it into a Concept and
+  deprecate the Query with \`superseded_by\`.
 - **Folders come from this file.** Put a page at the root or in a folder
   listed under *Folders*. Past about ${String(FLAT_PAGE_LIMIT)} pages at the root, propose topic
   folders (a change to this file) instead of making them up.
