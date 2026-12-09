@@ -8,6 +8,7 @@
  */
 import { relative, ROUTES } from '../types/okf.ts'
 import type {
+  DiscardAnswer,
   AddLocalAnswer, BundleSummary, ChangesAnswer, EditWorkspaceAnswer, FetchRequest, LibraryEntry, MaintainAnswer, OpenPrAnswer, PageContent, PublishAnswer, ReviewAnswer, SyncAnswer,
   PickFolderAnswer, PullsAnswer, SessionSelection, TeamStatus, WikiDetail,
 } from '../types/okf.ts'
@@ -241,6 +242,8 @@ export interface OkfStore {
   maintainWiki(folder: string): Promise<OpenOutcome>
   /** kb-publish: render the wiki into published/Projects/ and open its pull request. */
   publishWiki(folder: string): Promise<PublishAnswer>
+  /** Discard a project wiki's open round (testing): close its pull request, delete its branch and local folder. */
+  discardWiki(folder: string, force: boolean): Promise<DiscardAnswer>
   loadChanges(maintainId: string): Promise<void>
   openPr(maintainId: string, request: { title?: string, summary?: string }): Promise<OpenPrAnswer>
   openPrDialog(maintainId: string | undefined): void
@@ -559,6 +562,13 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
     async maintainWiki(folder) {
       const answer = await call<MaintainAnswer>(fetcher, ROUTES.teamMaintain, { method: 'POST', body: { folder }, timeoutMs: GIT_TIMEOUT_MS })
       return afterMaintain(answer)
+    },
+    async discardWiki(folder, force) {
+      const answer = await call<DiscardAnswer>(fetcher, ROUTES.teamDiscard, { method: 'POST', body: { folder, force }, timeoutMs: GIT_TIMEOUT_MS })
+      setTeam({ wikis: {} })
+      void loadTeam()
+      void loadPulls(true)
+      return answer
     },
     async publishWiki(folder) {
       const answer = await call<PublishAnswer>(fetcher, ROUTES.teamPublish, { method: 'POST', body: { folder }, timeoutMs: GIT_TIMEOUT_MS * 2 })

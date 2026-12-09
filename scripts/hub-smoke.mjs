@@ -122,7 +122,7 @@ const server = createServer((request, response) => {
       const pull = pulls[Number(match[1]) - 1]
       if (pull === undefined) return send(404, { message: 'Not Found' })
       if (request.method === 'PATCH') {
-        Object.assign(pull, { ...'title' in json ? { title: json.title } : {}, body: json.body })
+        Object.assign(pull, { ...'title' in json ? { title: json.title } : {}, ...'body' in json ? { body: json.body } : {}, ...'state' in json ? { state: json.state } : {} })
         git(bare, 'update-ref', `refs/pull/${String(pull.number)}/head`, `refs/heads/${pull.head}`)
       }
       return send(200, view(pull))
@@ -153,7 +153,7 @@ const tools = new Map()
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: () => () => {} }, tools: { register: (tool) => { tools.set(tool.name, tool); return () => {} } } }) },
-}, { libraryDir, skills: false, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke' } })
+}, { libraryDir, skills: false, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke', allowDelete: true } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)
@@ -400,7 +400,15 @@ const reopened = must(await api('/api/okf/team/maintain', { method: 'POST', body
 check(reopened.record.id === shadow.record.id && reopened.created === false, 'Open workspace on a pending wiki reuses its workspace')
 const shadowPr = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: shadow.record.id } }), 'open the missing setup PR')
 check(shadowPr.pr?.number !== undefined && shadowPr.files.includes('shadow/SCHEMA.md') && shadowPr.files.includes('AGENTS.md'), `setup PR opened later: ${JSON.stringify(shadowPr)}`)
-for (const pull of pulls) if (pull.number === shadowPr.pr?.number) pull.state = 'closed'
+// Discard local round (testing): unsaved work asks first; then the pull request is closed, the branch and the folder are gone, and so is the pending wiki.
+writeFileSync(join(shadow.workspace, 'shadow', 'scratch.md'), 'scratch\n')
+let discarded = await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow' } })
+check(discarded.status === 409 && discarded.body.error.code === 'unsaved' && existsSync(shadow.workspace), `discard with unsaved work asks first: ${JSON.stringify(discarded.body)}`)
+discarded = must(await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow', force: true } }), 'discard')
+check(discarded.pr === shadowPr.pr?.number && discarded.prClosed && discarded.branchDeleted && discarded.folderRemoved && discarded.notes.length === 0 && !existsSync(shadow.workspace) && pulls[(shadowPr.pr?.number ?? 1) - 1].state === 'closed' && git(origin, 'branch', '--list', shadow.record.branch).trim() === '', `discard closes the pull request and removes the branch and folder: ${JSON.stringify(discarded)}`)
+status = must(await api('/api/okf/team'), 'status after discard')
+check(status.allowDiscard === true && !status.maintains.some(record => record.wiki === 'shadow') && !status.wikis.some(wiki => wiki.folder === 'shadow'), `the discarded wiki is gone from the page: ${JSON.stringify(status.maintains.map(record => record.wiki))}`)
+check((await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow' } })).status === 404, 'nothing left to discard answers 404')
 
 // With the bundled okf-generate skill, New project wiki lays the bundle out and prefills /okf-generate to fill in the schema.
 {

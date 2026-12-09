@@ -114,6 +114,8 @@ export interface TeamConfigRow {
   readonly agentActor?: string
   /** Committer used when git has no identity configured. Default `DSH Wiki <dsh-wiki@users.noreply.github.com>`. */
   readonly commitAuthor?: string
+  /** Show Discard local round on the Team Wiki page (meant for testing). Default false. */
+  readonly allowDelete?: boolean
 }
 
 /**
@@ -410,6 +412,13 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     methods: ['POST'],
     handle: route(['POST'], async (_request, { team }) => json(await team.setupHub())),
   },
+  [ROUTES.teamDiscard]: {
+    methods: ['POST'],
+    handle: route(['POST'], async (request, { team }) => {
+      const record = await body(request)
+      return json(await team.discard(required(record, 'folder'), record.force === true))
+    }),
+  },
   [ROUTES.teamPublish]: {
     methods: ['POST'],
     handle: route(['POST'], async (request, { team }) => {
@@ -573,6 +582,7 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     ...teamRow.azureApi === undefined ? {} : { azureApi: teamRow.azureApi },
     autoMergeLabel: teamRow.autoMergeLabel ?? 'wiki-auto-merge',
     agentActor: teamRow.agentActor ?? 'dsh/agent',
+    allowDiscard: teamRow.allowDelete === true,
     commitAuthor: teamRow.commitAuthor ?? 'DSH Wiki <dsh-wiki@users.noreply.github.com>',
     timeoutMs: count(settings.gitTimeoutMs, 300_000, 'gitTimeoutMs'),
     ...teamRow.url === undefined || teamRow.url.trim() === ''

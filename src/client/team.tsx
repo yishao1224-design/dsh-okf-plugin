@@ -230,7 +230,7 @@ function WikisTab({ store, state, data, t, onCreate }: { readonly store: OkfStor
             </button>
           )
         })}
-        {pending.map(record => <PendingCard key={record.id} store={store} record={record} t={t} />)}
+        {pending.map(record => <PendingCard key={record.id} store={store} record={record} allowDiscard={data.allowDiscard === true} t={t} />)}
       </div>
       <div style={st('twDetail')}>
         {current === undefined
@@ -242,12 +242,60 @@ function WikisTab({ store, state, data, t, onCreate }: { readonly store: OkfStor
 }
 
 /**
+ * Discard local round (testing, `team.allowDelete`): type the folder to
+ * confirm; uncommitted or unpushed work asks once more.
+ * @param props - store, the wiki folder.
+ * @returns the control.
+ */
+function DiscardControl({ store, folder, t }: { readonly store: OkfStore, readonly folder: string, readonly t: T }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [unsaved, setUnsaved] = useState<string | undefined>(undefined)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const run = (force: boolean): void => {
+    setBusy(true)
+    setError(undefined)
+    store.discardWiki(folder, force).then((answer) => {
+      setBusy(false)
+      setOpen(false)
+      const done = [
+        t('team.discardDone', { folder }),
+        answer.pr === undefined ? '' : answer.prClosed ? t('team.discardPrClosed', { number: answer.pr }) : '',
+        answer.branchDeleted ? t('team.discardBranch') : '',
+        ...answer.notes,
+      ].filter(Boolean).join('\n')
+      store.setNotice({ kind: answer.notes.length > 0 ? 'error' : 'ok', text: done })
+    }, (failure: unknown) => {
+      setBusy(false)
+      if ((failure as { code?: string }).code === 'unsaved') setUnsaved((failure as Error).message)
+      else setError((failure as Error).message)
+    })
+  }
+  if (!open) return <Button style={{ minHeight: 24 }} title={t('team.discardHint')} onClick={() => { setOpen(true); setTyped(''); setUnsaved(undefined); setError(undefined) }}>{t('team.discard')}</Button>
+  return (
+    <div style={{ ...st('note'), display: 'flex', flexDirection: 'column', gap: 6, flexBasis: '100%' }}>
+      <div>{t('team.discardConfirm', { folder })}</div>
+      <input style={st('input')} value={typed} placeholder={folder} aria-label={t('team.discardConfirm', { folder })} onChange={(event) => { setTyped(event.target.value) }} />
+      {unsaved !== undefined && <div style={st('error')}>{unsaved}</div>}
+      {error !== undefined && <div style={st('error')}>{error}</div>}
+      <div style={st('row')}>
+        <Button variant="primary" disabled={busy || typed.trim() !== folder} onClick={() => { run(unsaved !== undefined) }}>
+          {busy ? t('team.discarding') : unsaved === undefined ? t('team.discard') : t('team.discardAnyway')}
+        </Button>
+        <Button disabled={busy} onClick={() => { setOpen(false) }}>{t('team.cancel')}</Button>
+      </div>
+    </div>
+  )
+}
+
+/**
  * A new project wiki not on the base branch yet: its workspace, and its
  * pull request once opened (else the Open pull request button).
  * @param props - store, the workspace record.
  * @returns the card.
  */
-function PendingCard({ store, record, t }: { readonly store: OkfStore, readonly record: MaintainRecord, readonly t: T }): ReactNode {
+function PendingCard({ store, record, allowDiscard, t }: { readonly store: OkfStore, readonly record: MaintainRecord, readonly allowDiscard: boolean, readonly t: T }): ReactNode {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const open = (): void => {
@@ -269,6 +317,7 @@ function PendingCard({ store, record, t }: { readonly store: OkfStore, readonly 
       <div style={{ ...st('row'), marginTop: 6 }}>
         {record.pr === undefined && <Button variant="primary" style={{ minHeight: 24 }} title={t('team.pendingOpenPrHint')} onClick={() => { store.openPrDialog(record.id) }}>{t('team.openPr')}</Button>}
         <Button style={{ minHeight: 24 }} disabled={busy} title={t('team.maintainHint')} onClick={open}>{busy ? t('team.opening') : t('team.maintainOpen')}</Button>
+        {allowDiscard && <DiscardControl store={store} folder={record.wiki} t={t} />}
       </div>
       {error !== undefined && <div style={{ ...st('error'), marginTop: 6 }}>{error}</div>}
     </div>
@@ -384,6 +433,7 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
           <Button disabled={busy !== undefined || wiki.missing === true || wiki.repo === undefined} title={wiki.repo === undefined ? t('team.initNoRepo') : codeTitle(wiki, t)} onClick={syncCode}>{busy === 'sync' ? t('team.syncing') : t('team.sync')}</Button>
           <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.publishHint')} onClick={publish}>{busy === 'publish' ? t('team.publishing') : t('team.publish')}</Button>
           <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.previewHint')} onClick={preview}>{busy === 'preview' ? t('preview.loading') : t('team.preview')}</Button>
+          {data.allowDiscard === true && record !== undefined && <DiscardControl store={store} folder={wiki.folder} t={t} />}
         </div>
       </div>
       {error !== undefined && <div style={{ ...st('error'), marginBottom: 12 }}>{error}</div>}
