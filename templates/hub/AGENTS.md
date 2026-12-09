@@ -36,6 +36,14 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 - Never edit an existing file under a bundle's `sources/`; capture a new dated file
   (`sources/YYYY-MM-DD-<slug>.<ext>`) instead.
 - Do not change `SCHEMA.md` unless a person asks for it.
+- **Folders.** A page lives at the bundle root, or in a folder the bundle's `SCHEMA.md`
+  lists under *Folders*. Folders group pages by topic (for a code project: by main
+  module), never by type; the `type` field already says that. Never make up a folder.
+  When the root holds more than about 20 pages, propose topic folders as a `SCHEMA.md`
+  change (a person reviews it), then move pages with
+  `node scripts/okf.js move <page> <folder>/`, which repoints every link.
+  `sources/` (raw captures) and `archive/` (retired pages) are the only fixed folders.
+  `node scripts/okf.js index` gives each folder its own `index.md`.
 
 ## Review rules
 

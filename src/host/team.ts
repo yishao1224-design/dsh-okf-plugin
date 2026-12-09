@@ -325,7 +325,7 @@ function parseStatus(output: string): { path: string, code: string }[] {
  */
 function countsAsPage(rel: string): boolean {
   if (!rel.endsWith('.md')) return false
-  if (rel === 'index.md' || rel === 'log.md') return false
+  if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md') return false
   return !rel.startsWith('sources/') && !rel.startsWith('archive/')
 }
 
@@ -1047,7 +1047,7 @@ export function openTeam(options: TeamOptions): Team {
       '1. Survey: the directory tree, README and docs, build and dependency files, entry points, configuration, CI, and tests.',
       '2. Then read the main modules in full, following the code from the entry points.',
       '',
-      `Write these pages in \`${folder}/\`, following its SCHEMA.md, all as unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
+      `Write these pages in \`${folder}/\`, following its SCHEMA.md: at the bundle root, or in the folders SCHEMA.md lists under Folders (never one folder per type). If the wiki will hold more than about 20 pages, propose topic folders, one per main module, in SCHEMA.md's Folders first. All pages are unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
       '- an overview: what the project is for, who uses it, its main flows;',
       '- the architecture: the components, how they talk to each other, where data lives;',
       '- one page per main module or service: its job, key files, interfaces and dependencies;',
@@ -1374,8 +1374,8 @@ export function openTeam(options: TeamOptions): Team {
   const wikiSetupPrompt = (skill: string | undefined, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
     `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; the plugin laid it out with \`node ${options.okfScript} init\` (SCHEMA.md, index.md, log.md and the type folders), so do not run init again. Follow the hub's AGENTS.md (writing, review and curation rules) and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
     copied === undefined
-      ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Ask me what the project covers if you cannot tell.'
-      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, and only rewrite the Domain for this project.`,
+      ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Leave Folders empty while the wiki is small: pages start at the bundle root. Ask me what the project covers if you cannot tell.'
+      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, rewrite the Domain for this project, and empty its Folders list (this wiki's folders come from its own modules).`,
     ...code === undefined
       ? ['When the schema is ready, tell me; I will press Open pull request.']
       : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
@@ -1607,7 +1607,7 @@ export function openTeam(options: TeamOptions): Team {
       linted = true
       for (const change of inside) {
         const rel = change.path.slice(prefix.length)
-        if (rel === 'index.md' || rel === 'log.md' || !rel.endsWith('.md')) continue
+        if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md' || !rel.endsWith('.md')) continue
         const deleted = change.code.includes('D')
         const added = change.code.includes('?') || change.code.includes('A')
         const verb = rel.startsWith('sources/') ? 'Ingestion' : deleted ? 'Removal' : added ? 'Creation' : 'Update'

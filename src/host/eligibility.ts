@@ -81,7 +81,7 @@ export function judge(bundleDir: string, files: readonly ChangedFile[]): Verdict
       continue
     }
     const rel = file.path.slice(prefix.length)
-    if (rel === 'index.md' || rel === 'log.md') continue
+    if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md') continue
     if (rel.startsWith('sources/')) {
       if (file.status !== 'added') reasons.push(`${file.status === 'deleted' ? 'deletes' : 'modifies'} the capture ${rel}; captures are immutable`)
       continue

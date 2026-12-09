@@ -11,11 +11,13 @@
  *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans)
  *   plus the few spec rules a bundle must never break, so it still guards a
  *   machine without Python;
- * - `index`: regenerate the root `index.md`, keeping its frontmatter (SPEC §8.1);
+ * - `index`: regenerate the root `index.md`, keeping its frontmatter (SPEC §8.1),
+ *   and one `index.md` per folder (SPEC §8);
  * - `links`: expand `[[slug]]` authoring shorthand into file-relative links;
  * - `log`: add a dated entry to `log.md`;
  * - `drift`: compare pinned `blob:` shas of cited repository files;
  * - `migrate`: the mechanical v0.2 → v0.3 steps and the retired `lifecycle` key;
+ * - `move`: move a page and repoint every link and path field to it;
  * - `init`: lay out a new bundle.
  *
  * Node built-ins only and synchronous: it runs inside the plugin's Host, and
@@ -24,7 +26,7 @@
  * @module
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
@@ -38,7 +40,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.1'
+export const TOOLCHAIN_VERSION = '2026.12.09.2'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -56,15 +58,20 @@ const SOURCE_FILE_WARN_BYTES = 50 * 1024 * 1024
 const SOURCE_FILE_MAX_BYTES = 100 * 1024 * 1024
 const SOURCE_FILE_IGNORE = new Set(['.gitkeep', '.ds_store', 'thumbs.db', 'desktop.ini'])
 /** Folders `init` makes. */
-export const BUNDLE_DIRS = ['concepts', 'entities', 'comparisons', 'queries', 'archive', 'sources']
+export const BUNDLE_DIRS = ['sources']
+/** Folders with a fixed meaning: raw captures, and retired pages. Never topic folders. */
+export const FIXED_DIRS = new Set(['sources', 'archive'])
+/** Above this many pages at the bundle root, lint suggests topic folders. */
+export const FLAT_PAGE_LIMIT = 20
 /** The index sections, in order; other top-level folders follow alphabetically. */
-const SECTION_ORDER = ['concepts', 'entities', 'comparisons', 'queries', 'sources', 'archive']
+const SECTION_LAST = ['sources', 'archive']
 
 const LINK_RE = /(?<!!)\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
 const WIKILINK_RE = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g
 const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\](?!:)/g
 const TAG_DEF_RE = /^\s*[-*]\s+`([A-Za-z0-9_-]+)`/gm
-const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|([^|]*)\|/gm
+const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|/gm
+const FOLDER_DEF_RE = /^\s*[-*]\s+`([^`\n]+)`(.*)$/gm
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
 
 /** What lint found. */
@@ -251,20 +258,37 @@ function taxonomy(root: string): Set<string> | undefined {
 }
 
 /**
- * SCHEMA.md's type registry: type → top-level folder (`''` = bundle root).
+ * SCHEMA.md's type registry: the page types it declares (the first column of
+ * the `# Type registry` table). Older schemas carried a folder column too; it
+ * is ignored, since a page's type is its `type` field, not its folder.
  * @param root - the bundle root.
- * @returns the registry, or undefined when SCHEMA.md or the section is absent.
+ * @returns the types, or undefined when SCHEMA.md or the section is absent.
  */
-function typeRegistry(root: string): Map<string, string> | undefined {
+function typeRegistry(root: string): Set<string> | undefined {
   const schema = read(join(root, 'SCHEMA.md'))
   const section = schema === undefined ? undefined : /^#+\s*Type registry\s*$([\s\S]*?)(?=^#\s|$(?![\s\S]))/m.exec(schema)?.[1]
   if (section === undefined) return undefined
-  const registry = new Map<string, string>()
-  for (const match of section.matchAll(TYPE_ROW_RE)) {
-    const where = (match[2] ?? '').trim().replace(/^`|`$/g, '').trim().replace(/\/$/, '')
-    registry.set(match[1] ?? '', where === 'root' ? '' : where)
+  const types = new Set([...section.matchAll(TYPE_ROW_RE)].map(match => (match[1] ?? '').trim()))
+  return types.size === 0 ? undefined : types
+}
+
+/**
+ * SCHEMA.md's topic folders (`# Folders` bullets with a backticked folder,
+ * e.g. ``- `payments/` — taking and refunding payments``), the folders pages
+ * may live in besides the bundle root. Nested folders are listed by their path.
+ * @param root - the bundle root.
+ * @returns folder path → description, or undefined when SCHEMA.md has no `# Folders` section.
+ */
+export function folderRegistry(root: string): Map<string, string> | undefined {
+  const schema = read(join(root, 'SCHEMA.md'))
+  const section = schema === undefined ? undefined : /^#+\s*Folders\s*$([\s\S]*?)(?=^#\s|$(?![\s\S]))/m.exec(schema)?.[1]
+  if (section === undefined) return undefined
+  const folders = new Map<string, string>()
+  for (const match of section.replace(/<!--[\s\S]*?-->/g, '').matchAll(FOLDER_DEF_RE)) {
+    const folder = (match[1] ?? '').trim().replace(/^\/+|\/+$/g, '')
+    if (folder !== '') folders.set(folder, (match[2] ?? '').replace(/^\s*[—–:-]\s*/, '').trim())
   }
-  return registry.size === 0 ? undefined : registry
+  return folders
 }
 
 /**
@@ -411,6 +435,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   const now = options.now ?? Date.now()
   const tagsKnown = taxonomy(root)
   const typesKnown = typeRegistry(root)
+  const foldersKnown = folderRegistry(root)
+  let rootPages = 0
   const files = conceptFiles(root)
   const pages = files.map(path => load(root, path))
   const concepts = pages.filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '').trim() !== '')
@@ -458,10 +484,13 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
       continue
     }
-    if (typesKnown !== undefined) {
-      const home = typesKnown.get(type)
-      if (home === undefined) warnings.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; add it there before first use`)
-      else if (!archived && (top.length > 1 ? top[0] : '') !== home) errors.push(`${r}: type '${type}' belongs in ${home === '' ? 'the bundle root' : `/${home}/`} per SCHEMA.md's type registry`)
+    if (typesKnown !== undefined && !typesKnown.has(type)) warnings.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; add it there before first use`)
+    // Pages live at the root or in a topic folder SCHEMA.md lists; sources/ and archive/ have fixed meanings.
+    const folder = top.slice(0, -1).join('/')
+    if (folder === '') {
+      if (relative(root, page.path) !== 'SCHEMA.md') rootPages += 1
+    } else if (foldersKnown !== undefined && !FIXED_DIRS.has(top[0] ?? '') && !foldersKnown.has(folder)) {
+      warnings.push(`${r}: folder '${folder}/' is not in SCHEMA.md's Folders; add it there (a SCHEMA change a person reviews) or move the page with 'okf.js move'`)
     }
     const status = (text(page.meta, 'status') ?? '').trim()
     if (status !== '' && !OKF_STATUSES.has(status)) {
@@ -571,6 +600,9 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       if (dates.join() !== sorted.join()) warnings.push(`${rel(root, path)}: log.md puts the newest date first`)
     }
   }
+  if (rootPages > FLAT_PAGE_LIMIT) {
+    infos.push(`${String(rootPages)} pages at the bundle root; propose topic folders (for a code project, one per main module) in SCHEMA.md's Folders, or use the ones listed there, and move pages with 'okf.js move'`)
+  }
   const index = read(join(root, 'index.md'))
   if (index === undefined) warnings.push('/index.md: missing; run \'okf.js index\'')
   else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
@@ -581,38 +613,65 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
 // ─────────────────────────────────────────────────────────────── index
 
 /**
- * Regenerate the root `index.md` from the tree and the frontmatter. Its
- * frontmatter is kept (SPEC §8.1), with `okf_version` set to the current
- * version; `title` and `description` are filled in only when given and absent.
+ * A folder name as a heading: `team-wiki` → `Team Wiki`.
+ * @param segment - the folder name.
+ * @returns the title.
+ */
+function folderTitle(segment: string): string {
+  return segment.split(/[-_\s]+/).filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') || segment
+}
+
+/**
+ * Regenerate the bundle's index files from the tree and the frontmatter.
+ *
+ * The root `index.md` lists every page: those at the root first, then one
+ * section per top-level folder (its folder index first), then `sources/` and
+ * `archive/`. Its frontmatter is kept (SPEC §8.1), with `okf_version` set to
+ * the current version; `title` and `description` are filled in only when
+ * given and absent. Every other folder that holds pages (not `sources/`) gets
+ * its own `index.md` without frontmatter (SPEC §8), listing its pages and its
+ * subfolders, for progressive disclosure.
  * @param root - the bundle root.
  * @param meta - bundle metadata to add when the index has none.
- * @returns how many entries the index lists.
+ * @returns how many entries the root index lists.
  */
 export function writeIndex(root: string, meta: { readonly title?: string, readonly description?: string } = {}): number {
-  const sections = new Map<string, string[]>()
-  const add = (section: string, line: string): void => { sections.set(section, [...sections.get(section) ?? [], line]) }
   const pages = conceptFiles(root).map(path => load(root, path)).filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '') !== '')
-  for (const page of pages) {
-    const parts = relative(root, page.path).split(sep)
-    const section = parts.length > 1 ? parts[0] ?? '_root' : '_root'
-    const title = (text(page.meta, 'title') ?? parts.at(-1)?.replace(/\.md$/, '') ?? '').replace(/[[\]]/g, '')
+  const described = folderRegistry(root) ?? new Map<string, string>()
+  const relOf = (path: string): string => relative(root, path).split(sep).join('/')
+  const entry = (page: Page, fromDir: string): string => {
+    const path = relOf(page.path)
+    const title = (text(page.meta, 'title') ?? path.split('/').at(-1)?.replace(/\.md$/, '') ?? '').replace(/[[\]]/g, '')
     const description = (text(page.meta, 'description') ?? '').trim()
     const status = (text(page.meta, 'status') ?? '').trim()
-    const badge = section === 'archive' ? ' *(archived)*' : status === 'deprecated' ? ' *(deprecated)*' : (status === 'stable' || status === '') && list(page.meta, 'tags').includes(REVIEW_TAG) ? ' *(needs review)*' : status === 'draft' ? ' *(draft)*' : ''
-    add(section, `* [${title}](${encodeURI(parts.join('/'))}) - ${description}${badge}`)
+    const badge = path.startsWith('archive/') ? ' *(archived)*' : status === 'deprecated' ? ' *(deprecated)*' : (status === 'stable' || status === '') && list(page.meta, 'tags').includes(REVIEW_TAG) ? ' *(needs review)*' : status === 'draft' ? ' *(draft)*' : ''
+    return `* [${title}](${encodeURI(posix.relative(fromDir === '' ? '.' : fromDir, path))}) - ${description}${badge}`
+  }
+  const folderEntry = (folder: string, fromDir: string): string => {
+    const link = `${posix.relative(fromDir === '' ? '.' : fromDir, folder)}/`
+    return `* [${folderTitle(folder.split('/').at(-1) ?? folder)}](${encodeURI(link)}) - ${described.get(folder) ?? `the pages under ${folder}/`}`
+  }
+  const dirOf = (page: Page): string => posix.dirname(relOf(page.path)).replace(/^\.$/, '')
+
+  // Root index: every page, grouped by top-level folder.
+  const sections = new Map<string, string[]>()
+  const add = (section: string, line: string): void => { sections.set(section, [...sections.get(section) ?? [], line]) }
+  for (const page of pages) {
+    const dir = dirOf(page)
+    add(dir === '' ? '_root' : dir.split('/')[0] ?? '_root', entry(page, ''))
   }
   // Source files kept as-is, titled by the first page that cites them.
   const titles = new Map<string, string>()
   for (const page of pages) {
-    for (const entry of sourceEntries(page.source)) {
-      const target = resolveTarget(entry.resource, page.path, root)
-      if (target !== undefined && entry.title !== undefined && !titles.has(target)) titles.set(target, entry.title)
+    for (const source of sourceEntries(page.source)) {
+      const target = resolveTarget(source.resource, page.path, root)
+      if (target !== undefined && source.title !== undefined && !titles.has(target)) titles.set(target, source.title)
     }
   }
   for (const path of sourceFiles(root)) {
     const name = path.split(sep).at(-1) ?? ''
     const kind = name.includes('.') ? (name.split('.').at(-1) ?? '').toUpperCase() : 'binary'
-    add('sources', `* [${titles.get(path) ?? name}](${encodeURI(relative(root, path).split(sep).join('/'))}) - ${kind} file, ${humanSize(statSync(path).size)}, kept as-is`)
+    add('sources', `* [${titles.get(path) ?? name}](${encodeURI(relOf(path))}) - ${kind} file, ${humanSize(statSync(path).size)}, kept as-is`)
   }
   const indexPath = join(root, 'index.md')
   const existing = splitPage(read(indexPath) ?? '')
@@ -626,14 +685,96 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
   for (const entries of sections.values()) total += entries.length
   lines.push(...(sections.get('_root') ?? []).sort())
   sections.delete('_root')
-  const order = [...SECTION_ORDER, ...[...sections.keys()].filter(key => !SECTION_ORDER.includes(key)).sort()]
+  const order = [...[...sections.keys()].filter(key => !SECTION_LAST.includes(key)).sort(), ...SECTION_LAST]
   for (const section of order) {
     const entries = sections.get(section)
     if (entries === undefined) continue
-    lines.push('', `# ${section.charAt(0).toUpperCase()}${section.slice(1)}`, '', ...entries.sort())
+    const head = SECTION_LAST.includes(section) ? [] : [folderEntry(section, '')]
+    lines.push('', `# ${folderTitle(section)}`, '', ...head, ...entries.sort())
   }
   write(indexPath, joinPage({ block: front, body: `\n${lines.join('\n')}\n`, eol: '\n' }))
+
+  // One index.md per folder that holds pages (sources/ is listed at the root only).
+  const dirs = new Set<string>()
+  for (const page of pages) {
+    const parts = dirOf(page).split('/').filter(Boolean)
+    if (parts[0] === 'sources') continue
+    for (let depth = 1; depth <= parts.length; depth += 1) dirs.add(parts.slice(0, depth).join('/'))
+  }
+  for (const dir of dirs) {
+    const own = pages.filter(page => dirOf(page) === dir).map(page => entry(page, dir)).sort()
+    const subs = [...dirs].filter(other => posix.dirname(other) === dir).sort().map(other => folderEntry(other, dir))
+    const body = [`# ${folderTitle(dir.split('/').at(-1) ?? dir)}`, '', ...own.length > 0 ? own : ['*(no pages directly in this folder)*']]
+    if (subs.length > 0) body.push('', '# Folders', '', ...subs)
+    const path = join(root, ...dir.split('/'), 'index.md')
+    const next = `${body.join('\n')}\n`
+    if (read(path) !== next) write(path, next)
+  }
   return total
+}
+
+// ─────────────────────────────────────────────────────────────── move
+
+/**
+ * Move a page (or a source file) within the bundle and repoint everything
+ * that refers to it: Markdown links in every file, and the path fields
+ * (`sources[].resource`, `superseded_by`, `supersedes`) of every page. The
+ * moved page's own relative links and path fields are rewritten for its new
+ * folder. Index files are not regenerated; run {@link writeIndex} after.
+ * @param root - the bundle root.
+ * @param from - the file, bundle-relative (`/a.md` or `a.md`).
+ * @param to - where it goes, bundle-relative; a path ending in `/` keeps the file name.
+ * @returns the new path and how many files were rewritten.
+ */
+export function movePage(root: string, from: string, to: string): { to: string, rewritten: number } {
+  const source = resolve(root, `.${from.startsWith('/') ? '' : '/'}${from}`)
+  let target = resolve(root, `.${to.startsWith('/') ? '' : '/'}${to}`)
+  if (to.endsWith('/')) target = join(target, source.split(sep).at(-1) ?? '')
+  if (!inside(source, root) || !inside(target, root)) throw new Error('both paths must be inside the bundle')
+  if (!existsSync(source)) throw new Error(`${rel(root, source)} does not exist`)
+  if (existsSync(target)) throw new Error(`${rel(root, target)} already exists`)
+  const name = target.split(sep).at(-1) ?? ''
+  if (RESERVED.has(name) || RESERVED.has(source.split(sep).at(-1) ?? '')) throw new Error('index.md and log.md are not moved')
+  const PATH_FIELD_RE = /^(\s*(?:-\s+)?(?:resource|superseded_by|supersedes):\s*)(["']?)([^"'\s#][^"'\s]*)\2\s*$/
+  /** Rewrite one file's references; `was` is where the file itself lived when its relative links were written. */
+  const rewrite = (file: string, was: string, now: string): boolean => {
+    const before = read(file) ?? ''
+    const repoint = (value: string): string | undefined => {
+      if (SCHEME_RE.test(value) || value.startsWith('//') || value.startsWith('#')) return undefined
+      const [path = '', anchor] = value.split('#', 2)
+      const resolved = resolveTarget(path, was, root)
+      if (resolved === undefined) return undefined
+      const dest = resolved === source ? target : resolved
+      if (dest === resolved && was === now) return undefined
+      if (path.startsWith('/')) return dest === resolved ? undefined : `/${encodeURI(relative(root, dest).split(sep).join('/'))}${anchor === undefined ? '' : `#${anchor}`}`
+      return `${relativeLink(now, dest)}${anchor === undefined ? '' : `#${anchor}`}`
+    }
+    const page = splitPage(before)
+    const front = page === undefined ? undefined : page.block.map((line) => {
+      const match = PATH_FIELD_RE.exec(line)
+      if (match === null) return line
+      const next = repoint(match[3] ?? '')
+      return next === undefined ? line : `${match[1] ?? ''}${match[2] ?? ''}${next}${match[2] ?? ''}`
+    })
+    const body = page === undefined ? before : page.body
+    const spans = codeSpans(body)
+    const relinked = body.replace(LINK_RE, (whole: string, href: string, offset: number) => {
+      if (inCode(spans, offset)) return whole
+      const next = repoint(href)
+      return next === undefined ? whole : whole.replace(href, next)
+    })
+    const after = page === undefined || front === undefined ? relinked : joinPage({ ...page, block: front, body: relinked })
+    if (after === before) return false
+    write(file, after)
+    return true
+  }
+  mkdirSync(dirname(target), { recursive: true })
+  renameSync(source, target)
+  let rewritten = 0
+  for (const file of markdownFiles(root)) {
+    if (file === target ? rewrite(file, source, target) : rewrite(file, file, file)) rewritten += 1
+  }
+  return { to: rel(root, target), rewritten }
 }
 
 // ─────────────────────────────────────────────────────────────── links
@@ -866,7 +1007,7 @@ export function schemaSeed(name: string, date: string): string {
   return `---
 type: Schema
 title: ${JSON.stringify(`${name} — Schema & Conventions`)}
-description: Conventions for this OKF bundle — page types, tags and team rules, layered on the OKF v0.3 spec.
+description: Conventions for this OKF bundle — page types, folders, tags and team rules, layered on the OKF v0.3 spec.
 status: stable
 updated: ${date}
 ---
@@ -875,7 +1016,7 @@ updated: ${date}
 
 Pages follow [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
 as the official \`okf-generate\` skill writes them. This file adds what is
-particular to this bundle: its domain, page types, tags and team rules.
+particular to this bundle: its domain, page types, folders, tags and team rules.
 
 # Domain
 
@@ -883,17 +1024,33 @@ particular to this bundle: its domain, page types, tags and team rules.
 
 # Type registry
 
-| type | lives in | meaning |
-|------|----------|---------|
-| \`Concept\` | \`concepts/\` | An idea, definition, method, or explanation |
-| \`Entity\` | \`entities/\` | A concrete nameable thing (person, org, system, dataset, tool) |
-| \`Comparison\` | \`comparisons/\` | Structured X-vs-Y |
-| \`Query\` | \`queries/\` | A filed answer to a real question |
-| \`Source\` | \`sources/\` | Immutable raw capture |
-| \`Schema\` | root | This file only |
+| type | meaning |
+|------|---------|
+| \`Concept\` | An idea, definition, method, or explanation |
+| \`Entity\` | A concrete nameable thing (person, org, system, dataset, tool) |
+| \`Comparison\` | Structured X-vs-Y |
+| \`Query\` | A filed answer to a real question |
+| \`Source\` | Immutable raw capture (always under \`sources/\`) |
+| \`Schema\` | This file only |
 
-Add a type here before its first use. \`okf.js lint\` warns about an unlisted
-type and fails a listed one outside its folder (\`archive/\` is exempt).
+A page's type is its \`type\` field; folders do not encode it. Add a type here
+before its first use (\`okf.js lint\` warns about an unlisted one).
+
+# Folders
+
+Pages live at the bundle root until the bundle grows. Then they move into
+topic folders: for a code project, one per main module or area, not one per
+type. Only the folders listed here may hold pages, besides \`sources/\` (raw
+captures, never edited) and \`archive/\` (retired pages). Adding a folder is a
+change to this file, which a person reviews. Move pages with
+\`node scripts/okf.js move <page> <folder>/\`, which repoints every link, then
+run \`index\`: each folder gets its own \`index.md\`.
+
+*(none yet: every page is at the bundle root)*
+
+<!-- one line per folder, e.g.
+- \`payments/\` — taking and refunding payments
+-->
 
 # Team rules
 
@@ -917,7 +1074,10 @@ type and fails a listed one outside its folder (\`archive/\` is exempt).
   with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
 - **Link** related pages with ordinary relative Markdown links; a stable page
   links at least two.
-- **Log every change**: \`node scripts/okf.js log "**Update**: [Page](concepts/page.md) — why"\`.
+- **Folders come from this file.** Put a page at the root or in a folder
+  listed under *Folders*. Past about ${String(FLAT_PAGE_LIMIT)} pages at the root, propose topic
+  folders (a change to this file) instead of making them up.
+- **Log every change**: \`node scripts/okf.js log "**Update**: [Page](page.md) — why"\`.
   Then run \`links\`, \`index\` and \`lint\` and fix what lint reports.
 
 # Tag taxonomy

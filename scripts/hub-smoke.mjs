@@ -410,7 +410,7 @@ for (const pull of pulls) if (pull.number === shadowPr.pr?.number) pull.state = 
   const made = await response.json()
   const folder = join(made.workspace ?? work, 'ledger-two')
   check(response.status === 200 && made.pr === undefined && made.setup?.skill === 'okf-generate' && made.setup.prompt.startsWith('/okf-generate ') && made.setup.prompt.includes('`ledger-two/`') && made.setup.prompt.includes('copied from `payments/`') && made.setup.prompt.includes('do not run init again') && !made.setup.prompt.includes('Use the official'), `okf-generate fills in New project wiki: ${JSON.stringify(made.setup ?? made)}`)
-  check(['SCHEMA.md', 'index.md', 'log.md', 'concepts', 'sources'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
+  check(['SCHEMA.md', 'index.md', 'log.md', 'sources'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
   check(/^wiki_name: "Ledger Two"$/m.test(readFileSync(join(folder, 'SCHEMA.md'), 'utf8')) && /^okf_version: "0.3"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')) && /^title: "Ledger Two"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')), 'SCHEMA.md names the wiki; index.md declares OKF 0.3 and the bundle title')
 }
 
@@ -507,7 +507,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   must(await api('/api/okf/team/connect', { method: 'POST', body: { url: PLAIN_URL, ref: 'main' } }), 'connect a hub without the toolchain')
   const made = await createWiki({ name: 'Translation Hub' }, 'create in a hub without the toolchain')
   const schema = readFileSync(join(made.workspace, 'translation-hub', 'SCHEMA.md'), 'utf8')
-  check(schema.includes('# Type registry') && schema.includes('wiki_name: "Translation Hub"') && existsSync(join(made.workspace, 'translation-hub', 'concepts')), `the full starter schema, not the stub: ${schema.slice(0, 400)}`)
+  check(schema.includes('# Type registry') && schema.includes('wiki_name: "Translation Hub"') && schema.includes('# Folders') && !existsSync(join(made.workspace, 'translation-hub', 'concepts')), `the full starter schema, not the stub: ${schema.slice(0, 400)}`)
   check(made.pr?.files.includes('scripts/okf.js') && made.pr.files.includes('skills/okf-generate/SKILL.md') && made.pr.files.includes('.github/wiki/check-pr.js') && made.pr.files.includes('translation-hub/SCHEMA.md') && made.pr.eligible === false && made.pr.notes.some(note => note.includes('brings the hub\'s tooling up')), `the setup pull request carries the toolchain: ${JSON.stringify(made.pr ?? made.prError)}`)
   check(!made.pr?.notes.some(note => note.includes('is not in the repository')), 'lint and index ran')
 }

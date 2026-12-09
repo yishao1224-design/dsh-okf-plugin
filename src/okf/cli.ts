@@ -10,7 +10,9 @@
  *                                              the bundle's conventions; with
  *                                              --official also the official
  *                                              OKF validator (validate.py)
- *     index                                    regenerate index.md
+ *     index                                    regenerate index.md (and one per folder)
+ *     move FROM TO                             move a page (TO ending in / keeps its
+ *                                              name) and repoint every link to it
  *     links                                    expand [[wiki-links]]
  *     log "MESSAGE"                            add a log.md entry for today
  *     drift [--hash FILE]                      check pinned source shas
@@ -25,7 +27,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appendLog, detectBundle, drift, expandLinks, formatLint, gitBlob, initBundle, lint, migrateBundle, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
+import { appendLog, detectBundle, drift, expandLinks, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
 const [command, ...rest] = process.argv.slice(2)
 const flags = new Map<string, string | true>()
@@ -56,7 +58,7 @@ const flag = (name: string): string | undefined => {
  */
 function usage(message: string): never {
   console.error(`okf.js: ${message}`)
-  console.error('usage: node okf.js <init|lint|index|links|log|drift|migrate|version> [--bundle DIR] …')
+  console.error('usage: node okf.js <init|lint|index|links|log|move|drift|migrate|version> [--bundle DIR] …')
   process.exit(2)
 }
 
@@ -142,6 +144,18 @@ switch (command) {
     console.log(`\ndrift: ${String(stale.length)} stale of ${String(results.length)} pinned source(s)`)
     if (stale.length > 0) console.log("re-verify each page against its file, then re-pin with 'okf.js drift --hash <file>'; tag the page needs-review if its claims moved")
     process.exit(stale.length > 0 ? 1 : 0)
+    break
+  }
+  case 'move': {
+    const [from, to] = positional
+    if (from === undefined || to === undefined || positional.length !== 2) usage('move needs FROM and TO (bundle-relative paths)')
+    try {
+      const moved = movePage(root, from, to)
+      console.log(`moved to ${moved.to}; repointed references in ${String(moved.rewritten)} file(s)`)
+      console.log('next: run index and lint, and add a log entry')
+    } catch (error) {
+      usage(`move: ${(error as Error).message}`)
+    }
     break
   }
   case 'migrate': {

@@ -184,6 +184,12 @@ export function renderBundle(files: readonly BundleFile[], project: PublishProje
         if (resolved.startsWith('..')) return bang === '' ? label : whole
         const page = target.get(resolved)
         if (page !== undefined && bang === '') return `[${label}](${wikiLink(page)}${anchor === undefined ? '' : `#${anchor}`}${title})`
+        // A folder (`team-wiki/`) or its index.md is the folder's published page.
+        const folder = resolved.endsWith('/index.md') ? resolved.slice(0, -'/index.md'.length) : path.endsWith('/') ? resolved.replace(/\/$/, '') : undefined
+        if (folder !== undefined && folder !== '' && folder !== '.' && bang === '') {
+          const out = folder.split('/').map(segment => adoName(folderTitle(segment))).join('/')
+          if ([...target.values()].some(value => value.startsWith(`${out}/`))) return `[${label}](${wikiLink(out)}${title})`
+        }
         if (resolved === 'index.md' && bang === '') return `[${label}](${wikiRoot}${title})`
         if (known.has(resolved)) return `${bang}[${label}](${hubFile(resolved)}${bang === '' ? '' : rawSuffix}${anchor === undefined ? '' : `#${anchor}`}${title})`
         return bang === '' ? label : whole

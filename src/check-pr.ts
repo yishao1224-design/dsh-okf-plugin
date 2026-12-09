@@ -13,7 +13,7 @@
  * touch exactly one project. Changes to `published/` and `AGENTS.md` always
  * need a person.
  *
- * Exit 0: eligible (only unreviewed pages, new captures, index.md/log.md).
+ * Exit 0: eligible (only unreviewed pages, new captures, index.md files, log.md).
  * Exit 1: needs a person; the reasons are printed. Exit 2: usage or git error.
  * When `GITHUB_OUTPUT` is set, writes `wiki=<folder>` there so the workflow
  * lints that project wiki. The verdict is recomputed from git here, never read

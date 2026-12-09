@@ -258,7 +258,7 @@ check(list.pulls[0].eligible === false && list.pulls[0].reasons.some(reason => r
 
 // ── Lint failure: nothing is committed ──
 const head = git(ws, 'rev-parse', 'HEAD')
-writeFileSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'), '---\ntype: Entity\ntitle: Broken\ndescription: d\nstatus: draft\nupdated: 2026-11-19\n---\nbody\n')
+writeFileSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'), '---\ntype: Concept\ntitle: Broken\ndescription: d\nstatus: active\nupdated: 2026-11-19\n---\nbody\n')
 answer = await api('/api/okf/team/open-pr', { method: 'POST', body: { id: record.id } })
 check(answer.status === 422 && answer.body.error.code === 'lint-failed' && git(ws, 'rev-parse', 'HEAD') === head, `lint failure: ${JSON.stringify(answer.body).slice(0, 300)}`)
 rmSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'))
