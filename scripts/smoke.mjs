@@ -105,7 +105,7 @@ host.apply({
   },
 }, { libraryDir, indexChars: 2000, skills: false })
 
-check(routes.size === 26, `expected 26 routes, saw ${String(routes.size)}`)
+check(routes.size === 27, `expected 27 routes, saw ${String(routes.size)}`)
 check([...routes.values()].every(route => route.path.startsWith('/api/okf/') && route.requestBody === 'buffered'), 'every route must sit under /api/okf with a buffered body')
 check(injected.join('|') === 'systemPrompt|tools', `optional services ${injected.join('|')}`)
 check(contexts.length === 1 && contexts[0].name === 'okf:session-bundle' && typeof contexts[0].text === 'function', 'one prompt context with a text callback')
@@ -239,7 +239,7 @@ check(answer.status === 422 && answer.body.error.code === 'no-bundle' && readdir
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: blank, initialize: true } })
 check(answer.status === 200 && answer.body.entry.root === blank && answer.body.entry.workspace === realpathSync.native(blank) && answer.body.created?.workspace === realpathSync.native(blank), `initialize makes a knowledge base ${JSON.stringify(answer.body)}`)
 check(answer.body.created?.setup === 'toolchain' && answer.body.created?.prompt === undefined && answer.body.created?.gitInit === true, `the bundle is laid out and git init ran ${JSON.stringify(answer.body.created)}`)
-for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'sources', 'scripts/okf.js', 'AGENTS.md', '.gitignore', '.git']) check(existsSync(join(blank, file)), `the new knowledge base has ${file}`)
+for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'scripts/okf.js', 'AGENTS.md', '.gitignore', '.git']) check(existsSync(join(blank, file)), `the new knowledge base has ${file}`)
 check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('never group pages by type'), 'a new knowledge base starts flat, and AGENTS.md says how folders come')
 check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version: "0.3"') && readFileSync(join(blank, 'index.md'), 'utf8').includes('title: "blank-kb"') && !existsSync(join(blank, 'okf')), 'the new index.md declares OKF 0.3 and the bundle title')
 check(!/^lifecycle:/m.test(readFileSync(join(blank, 'SCHEMA.md'), 'utf8')), 'the new SCHEMA.md has no lifecycle key')

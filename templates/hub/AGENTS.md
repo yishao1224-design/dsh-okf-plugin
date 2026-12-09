@@ -33,8 +33,12 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   Keep existing `verified` entries: they are history.
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
-- Never edit an existing file under a bundle's `sources/`; capture a new dated file
-  (`sources/YYYY-MM-DD-<slug>.<ext>`) instead.
+- **No captures in git.** Cite every source by its URL in the page's `sources[].resource`
+  (a repository file at a commit: `.../blob/<commit>/<path>`). Never copy a source into
+  the hub as Markdown: `okf.js lint` fails on a `type: Source` page or any Markdown under
+  `sources/`, and `okf.js migrate` replaces old captures with their URL.
+  `sources/` only keeps files a person hands over as-is (a workbook, PDF, image), named
+  `YYYY-MM-DD-<slug>.<ext>`, never edited afterwards.
 - Do not change `SCHEMA.md` unless a person asks for it.
 - **Folders.** A page lives at the bundle root, or in a folder the bundle's `SCHEMA.md`
   lists under *Folders*. Folders group pages by topic (for a code project: by main
@@ -42,7 +46,7 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   When the root holds more than about 20 pages, propose topic folders as a `SCHEMA.md`
   change (a person reviews it), then move pages with
   `node scripts/okf.js move <page> <folder>/`, which repoints every link.
-  `sources/` (raw captures) and `archive/` (retired pages) are the only fixed folders.
+  `sources/` (files handed over as-is) and `archive/` (retired pages) are the only fixed folders.
   `node scripts/okf.js index` gives each folder its own `index.md`.
 
 ## Review rules

@@ -230,6 +230,16 @@ export class AzureDevOps {
    * @param signal - cancellation.
    * @returns the state.
    */
+  async closePull(number: number, signal?: AbortSignal): Promise<void> {
+    await this.call('PATCH', `/pullrequests/${String(number)}`, { status: 'abandoned' }, signal)
+  }
+
+  /**
+   * Whether a pull request is still active, completed (merged) or abandoned.
+   * @param number - the pull request.
+   * @param signal - cancellation.
+   * @returns the state.
+   */
   async pullState(number: number, signal?: AbortSignal): Promise<'open' | 'merged' | 'closed'> {
     const row = await this.call('GET', `/pullrequests/${String(number)}`, undefined, signal) as AzurePull
     if (row.status === 'completed') return 'merged'

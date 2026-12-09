@@ -48,17 +48,18 @@ try {
   mkdirSync(kb)
   let result = run(['init', '--name', 'Demo KB', '--description', 'A demo.'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s)'), `init ${result.out}`)
-  for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'sources']) check(existsSync(join(kb, file)), `init made ${file}`)
-  check(!existsSync(join(kb, 'concepts')) && !existsSync(join(kb, 'entities')), 'init makes no type folders: a new bundle starts flat')
+  for (const file of ['SCHEMA.md', 'index.md', 'log.md']) check(existsSync(join(kb, file)), `init made ${file}`)
+  check(!existsSync(join(kb, 'concepts')) && !existsSync(join(kb, 'entities')) && !existsSync(join(kb, 'sources')), 'init makes no folders: a new bundle starts flat')
   check(readFileSync(join(kb, 'SCHEMA.md'), 'utf8').includes('# Folders') && !readFileSync(join(kb, 'SCHEMA.md'), 'utf8').includes('lives in'), 'SCHEMA.md lists folders, and types without folders')
   const index = readFileSync(join(kb, 'index.md'), 'utf8')
   check(index.startsWith('---\n') && index.includes('okf_version: "0.3"') && index.includes('title: "Demo KB"') && index.includes('description: "A demo."'), `root index frontmatter ${index}`)
 
   // A page written with a wiki-link and a footnote citation.
-  writeFileSync(join(kb, 'sources', '2026-12-09-note.md'), '---\ntype: Source\ntitle: Note\ndescription: A captured note.\nsource_url: https://example.com/note\n---\n\nWidgets are blue.\n')
+  mkdirSync(join(kb, 'sources'))
+  writeFileSync(join(kb, 'sources', '2026-12-09-note.txt'), 'Widgets are blue.\n')
   writeFileSync(join(kb, 'widget.md'), [
     '---', 'type: Concept', 'title: Widget', 'description: What a widget is.', 'status: stable', 'updated: 2026-12-09', 'stale_after: "2027-06-09"',
-    'sources:', '  - id: note', '    resource: sources/2026-12-09-note.md', '---', '', '# Widget', '',
+    'sources:', '  - id: note', '    resource: sources/2026-12-09-note.txt', '---', '', '# Widget', '',
     'Widgets are blue.[^note] See [[gadget]] and [the schema](SCHEMA.md).', '', '[^note]: The captured note.', '',
   ].join('\n'))
   writeFileSync(join(kb, 'gadget.md'), [
@@ -116,7 +117,7 @@ try {
   result = run(['index'], kb)
   const folderIndex = readFileSync(join(kb, 'parts', 'index.md'), 'utf8')
   const rootIndex = readFileSync(join(kb, 'index.md'), 'utf8')
-  check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('# Folders\n\n* [Parts](parts/) - the parts of a widget\n* [Sources](sources/)') && !rootIndex.includes('gadget.md') && rootIndex.includes('(widget.md)') && readFileSync(join(kb, 'sources', 'index.md'), 'utf8').includes('(2026-12-09-note.md)'), `each index lists only its own folder; the root links the folder indexes: ${rootIndex}\n${folderIndex}`)
+  check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('# Folders\n\n* [Parts](parts/) - the parts of a widget\n* [Sources](sources/)') && !rootIndex.includes('gadget.md') && rootIndex.includes('(widget.md)') && readFileSync(join(kb, 'sources', 'index.md'), 'utf8').includes('(2026-12-09-note.txt) - TXT file'), `each index lists only its own folder; the root links the folder indexes: ${rootIndex}\n${folderIndex}`)
   result = run(['lint', ...pythonOk ? ['--official', '--validator', validator] : []], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle with a topic folder lints clean ${result.out}`)
   writeFileSync(join(kb, 'parts', 'index.md'), '---\ntitle: x\n---\n# Parts\n')
@@ -127,6 +128,20 @@ try {
   check(/INFO: 2\d pages at the bundle root; propose topic folders/.test(result.out), `a crowded root suggests topic folders: ${result.out}`)
   for (let n = 0; n < 21; n += 1) rmSync(join(kb, `page-${String(n)}.md`))
   run(['index'], kb)
+
+  // No capture pages in git: a type: Source page, or any Markdown under sources/, fails lint; migrate replaces it with its URL.
+  writeFileSync(join(kb, 'sources', '2026-12-09-readme.md'), '---\ntype: Source\ntitle: README capture\ndescription: A copy.\nsource_url: https://example.com/readme\n---\n\nCopied text.\n')
+  writeFileSync(join(kb, 'copy.md'), '---\ntype: Source\ntitle: Loose capture\ndescription: A copy at the root.\n---\n\nCopied.\n')
+  writeFileSync(widget, readFileSync(widget, 'utf8').replace("sources:\n", "sources:\n  - id: readme\n    resource: sources/2026-12-09-readme.md\n").replace('Widgets are blue.[^note]', 'Widgets are blue.[^note] Read [the README](sources/2026-12-09-readme.md).'))
+  result = run(['lint'], kb)
+  check(result.status === 1 && /ERROR: \/sources\/2026-12-09-readme\.md: a source capture page/.test(result.out) && /ERROR: \/copy\.md: a source capture page/.test(result.out), `capture pages fail lint: ${result.out}`)
+  result = run(['migrate'], kb)
+  const migrated = readFileSync(widget, 'utf8')
+  check(!existsSync(join(kb, 'sources', '2026-12-09-readme.md')) && !existsSync(join(kb, 'copy.md')) && existsSync(join(kb, 'sources', '2026-12-09-note.txt')) && migrated.includes('resource: "https://example.com/readme"') && migrated.includes('[the README](https://example.com/readme)'), `migrate replaces captures with their URL and keeps handed-over files: ${result.out}\n${migrated}`)
+  writeFileSync(widget, migrated.replace('  - id: readme\n    resource: "https://example.com/readme"\n', '').replace(' Read [the README](https://example.com/readme).', ''))
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `clean again after migrate: ${result.out}`)
 
   // drift pins a repo file by blob and notices when it moves.
   const repo = join(work, 'repo')

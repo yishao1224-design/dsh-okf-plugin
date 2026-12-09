@@ -15,7 +15,7 @@
  * Needs a build (`npm run build`). Usage: node scripts/ado-smoke.mjs
  */
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -38,6 +38,8 @@ const seed = join(work, 'seed')
 mkdirSync(join(seed, 'scripts'), { recursive: true })
 mkdirSync(join(seed, 'okf'), { recursive: true })
 cpSync(fixture, join(seed, 'okf', 'payments'), { recursive: true })
+// The fixture predates the no-capture rule: drop its sources/*.md captures (lint fails on them).
+for (const name of readdirSync(join(seed, 'okf', 'payments', 'sources'))) if (name.endsWith('.md')) rmSync(join(seed, 'okf', 'payments', 'sources', name))
 cpSync(join(root, 'lib', 'okf.js'), join(seed, 'scripts', 'okf.js'))
 const reviewedPath = join(seed, 'okf', 'payments', 'concepts', 'knowledge-lifecycle.md')
 writeFileSync(reviewedPath, readFileSync(reviewedPath, 'utf8').replace(/^tags:/m, 'generated:\n  by: claude-code/opus-5\n  at: 2026-08-01\nverified:\n  - by: human:alice\n    at: 2026-08-27\ntags:'))

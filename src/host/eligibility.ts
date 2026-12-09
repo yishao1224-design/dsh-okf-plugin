@@ -8,7 +8,7 @@
  * - a page under the bundle that was unreviewed (or new) before the change and
  *   is still unreviewed after it;
  * - `index.md` / `log.md` (maintained by the toolchain);
- * - a new file under `sources/` (captures are append-only).
+ * - a new file under `sources/` that is not Markdown (files handed over as-is are append-only; captures are not kept).
  *
  * In a team wiki hub, `published/` (pages rendered for people and synced to
  * the Azure DevOps wiki) and `AGENTS.md` (the project registry) always need a
@@ -83,7 +83,8 @@ export function judge(bundleDir: string, files: readonly ChangedFile[]): Verdict
     const rel = file.path.slice(prefix.length)
     if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md') continue
     if (rel.startsWith('sources/')) {
-      if (file.status !== 'added') reasons.push(`${file.status === 'deleted' ? 'deletes' : 'modifies'} the capture ${rel}; captures are immutable`)
+      if (file.status === 'added' && rel.endsWith('.md')) reasons.push(`adds ${rel}, a Markdown capture; sources are cited by URL, not copied into the wiki`)
+      else if (file.status !== 'added') reasons.push(`${file.status === 'deleted' ? 'deletes' : 'modifies'} the capture ${rel}; captures are immutable`)
       continue
     }
     if (rel === 'SCHEMA.md') {

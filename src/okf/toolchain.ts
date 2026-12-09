@@ -26,7 +26,7 @@
  * @module
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
@@ -40,7 +40,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.2'
+export const TOOLCHAIN_VERSION = '2026.12.09.3'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -58,8 +58,8 @@ const SOURCE_FILE_WARN_BYTES = 50 * 1024 * 1024
 const SOURCE_FILE_MAX_BYTES = 100 * 1024 * 1024
 const SOURCE_FILE_IGNORE = new Set(['.gitkeep', '.ds_store', 'thumbs.db', 'desktop.ini'])
 /** Folders `init` makes. */
-export const BUNDLE_DIRS = ['sources']
-/** Folders with a fixed meaning: raw captures, and retired pages. Never topic folders. */
+export const BUNDLE_DIRS: string[] = []
+/** Folders with a fixed meaning: files handed over as-is (never Markdown), and retired pages. Never topic folders. */
 export const FIXED_DIRS = new Set(['sources', 'archive'])
 /** Above this many pages at the bundle root, lint suggests topic folders. */
 export const FLAT_PAGE_LIMIT = 20
@@ -159,6 +159,22 @@ export function conceptFiles(root: string): string[] {
 export function sourceFiles(root: string): string[] {
   const base = join(root, 'sources')
   return bundleFiles(root).filter(path => path.startsWith(`${base}${sep}`) && !path.endsWith('.md') && !SOURCE_FILE_IGNORE.has((path.split(sep).at(-1) ?? '').toLowerCase()))
+}
+
+/**
+ * Source capture pages: Markdown copies of a source (`type: Source`, or any
+ * page under `sources/`). A bundle keeps none in git: pages cite their sources
+ * by URL in `sources[].resource`, pinned to a commit where it is a repository file.
+ * @param root - the bundle root.
+ * @returns the files.
+ */
+export function capturePages(root: string): string[] {
+  const base = join(root, 'sources')
+  return markdownFiles(root).filter((path) => {
+    if (RESERVED.has(path.split(sep).at(-1) ?? '')) return false
+    if (path.startsWith(`${base}${sep}`)) return true
+    return (text(parsePage(read(path) ?? '').meta, 'type') ?? '').trim().toLowerCase() === 'source'
+  })
 }
 
 /**
@@ -474,6 +490,10 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     const top = relative(root, page.path).split(sep)
     const archived = top[0] === 'archive'
     const isSource = top[0] === 'sources'
+    if (isSource && !page.hasFrontmatter) {
+      errors.push(`${r}: Markdown under sources/; only files handed over as-is (a workbook, PDF, image) live there, and no capture is kept in git`)
+      continue
+    }
     if (!page.hasFrontmatter) {
       // SPEC §3.2: not a concept, so consumers skip it.
       warnings.push(`${r}: not a concept (no frontmatter), so OKF readers skip it`)
@@ -503,8 +523,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       warnings.push(`${r}: legacy 'lifecycle' key; run 'okf.js migrate' to fold it into status (+ tag ${REVIEW_TAG})`)
     }
     if (relative(root, page.path) === 'SCHEMA.md') continue
-    if (isSource) {
-      if (text(page.meta, 'source_url') === undefined && text(page.meta, 'resource') === undefined) warnings.push(`${r}: source capture without 'source_url' or 'resource'`)
+    if (isSource || type.toLowerCase() === 'source') {
+      errors.push(`${r}: a source capture page; no capture is kept in git: cite the source by URL in the citing page's sources[].resource (pinned to a commit for a repository file). 'okf.js migrate' replaces captures that carry a source_url with it`)
       continue
     }
     for (const field of ['title', 'description', 'updated']) {
@@ -968,9 +988,10 @@ export function migratePage(source: string, path: string, root: string): { text:
  * @returns the changed files and what changed in each.
  */
 export function migrateBundle(root: string, options: { readonly dryRun?: boolean } = {}): Array<{ path: string, notes: string[] }> {
-  const changed: Array<{ path: string, notes: string[] }> = []
+  const changed: Array<{ path: string, notes: string[] }> = retireCaptures(root, options)
   for (const path of conceptFiles(root)) {
     if (inside(path, join(root, 'sources'))) continue
+    if (!existsSync(path)) continue
     const source = read(path)
     if (source === undefined) continue
     const out = migratePage(source, path, root)
@@ -986,10 +1007,9 @@ export function migrateBundle(root: string, options: { readonly dryRun?: boolean
     if (options.dryRun !== true) write(path, page.body.replace(/^\s+/, ''))
   }
   const index = read(join(root, 'index.md'))
-  if (index === undefined || text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) {
-    changed.push({ path: '/index.md', notes: [`okf_version "${OKF_VERSION}"`] })
-    if (options.dryRun !== true) writeIndex(root)
-  }
+  const outdated = index === undefined || text(parsePage(index).meta, 'okf_version') !== OKF_VERSION
+  if (outdated) changed.push({ path: '/index.md', notes: [`okf_version "${OKF_VERSION}"`] })
+  if ((outdated || changed.length > 0) && options.dryRun !== true) writeIndex(root)
   return changed
 }
 
@@ -1029,7 +1049,6 @@ particular to this bundle: its domain, page types, folders, tags and team rules.
 | \`Entity\` | A concrete nameable thing (person, org, system, dataset, tool) |
 | \`Comparison\` | Structured X-vs-Y |
 | \`Query\` | A filed answer to a real question |
-| \`Source\` | Immutable raw capture (always under \`sources/\`) |
 | \`Schema\` | This file only |
 
 A page's type is its \`type\` field; folders do not encode it. Add a type here
@@ -1039,8 +1058,8 @@ before its first use (\`okf.js lint\` warns about an unlisted one).
 
 Pages live at the bundle root until the bundle grows. Then they move into
 topic folders: for a code project, one per main module or area, not one per
-type. Only the folders listed here may hold pages, besides \`sources/\` (raw
-captures, never edited) and \`archive/\` (retired pages). Adding a folder is a
+type. Only the folders listed here may hold pages, besides \`archive/\` (retired
+pages); \`sources/\` holds no pages, only files handed over as-is. Adding a folder is a
 change to this file, which a person reviews. Move pages with
 \`node scripts/okf.js move <page> <folder>/\`, which repoints every link, then
 run \`index\`: each folder gets its own \`index.md\`.
@@ -1064,10 +1083,13 @@ run \`index\`: each folder gets its own \`index.md\`.
 - **Retire, don't delete.** Set \`status: deprecated\` with \`superseded_by\`, or
   explain why in a \`## Deprecation\` section. Archived pages are deprecated
   pages under \`archive/\`.
-- **Sources stay as they came.** Captures and files handed over go under
-  \`sources/\` with a \`YYYY-MM-DD-\` prefix and are never edited afterwards.
-  A workbook, PDF or deck is kept as-is (not converted to Markdown); a file
-  over 50 MB stays at its own home and is cited by URL.
+- **Cite sources by URL; keep no captures.** A page lists what it rests on in
+  \`sources\`, each by its URL (a repository file pinned to a commit). No source
+  is copied into the bundle as Markdown: \`okf.js lint\` fails on a
+  \`type: Source\` page or any Markdown under \`sources/\`. Only a file a person
+  hands over (a workbook, PDF, deck) is kept as-is under \`sources/\`, named
+  \`YYYY-MM-DD-<slug>.<ext>\` and never edited; a file over 50 MB stays at its
+  own home and is cited by URL.
 - **Cite each claim** with a footnote whose label is a \`sources[].id\`
   (\`…excludes tax.[^refund-policy]\`). Pin a repository file a page rests on
   with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
@@ -1085,6 +1107,68 @@ run \`index\`: each folder gets its own \`index.md\`.
 - \`contested\` — sources actively disagree
 - \`needs-review\` — a stable page to re-check (contradiction found, source changed)
 `
+}
+
+/**
+ * Replace source capture pages ({@link capturePages}) by the URL they were
+ * captured from: every link and path field (`sources[].resource`,
+ * `superseded_by`, `supersedes`) that points at a capture gets its
+ * `source_url` (or `resource`), and the capture is deleted. A capture with
+ * no URL is deleted when nothing cites it, else kept and reported.
+ * @param root - the bundle root.
+ * @param options - `dryRun` reports without writing.
+ * @returns what changed (or would).
+ */
+export function retireCaptures(root: string, options: { readonly dryRun?: boolean } = {}): Array<{ path: string, notes: string[] }> {
+  const changed: Array<{ path: string, notes: string[] }> = []
+  const urls = new Map<string, string | undefined>()
+  for (const path of capturePages(root)) {
+    const meta = parsePage(read(path) ?? '').meta
+    const url = text(meta, 'source_url') ?? text(meta, 'resource')
+    urls.set(path, url === undefined || url.trim() === '' ? undefined : url.trim())
+  }
+  if (urls.size === 0) return changed
+  const cited = new Set<string>()
+  const PATH_FIELD_RE = /^(\s*(?:-\s+)?(?:resource|superseded_by|supersedes):\s*)(["']?)([^"'\s#][^"'\s]*)\2\s*$/
+  for (const file of markdownFiles(root)) {
+    if (urls.has(file)) continue
+    const before = read(file) ?? ''
+    const swap = (value: string): string | undefined => {
+      const target = resolveTarget(value.split('#')[0] ?? '', file, root)
+      if (target === undefined || !urls.has(target)) return undefined
+      cited.add(target)
+      return urls.get(target)
+    }
+    const page = splitPage(before)
+    const front = page?.block.map((line) => {
+      const match = PATH_FIELD_RE.exec(line)
+      const next = match === null ? undefined : swap(match[3] ?? '')
+      return match === null || next === undefined ? line : `${match[1] ?? ''}${JSON.stringify(next)}`
+    })
+    const body = page === undefined ? before : page.body
+    const spans = codeSpans(body)
+    const relinked = body.replace(LINK_RE, (whole: string, href: string, offset: number) => {
+      if (inCode(spans, offset)) return whole
+      const next = swap(href)
+      return next === undefined || /\s/.test(next) ? whole : whole.replace(href, next)
+    })
+    const after = page === undefined || front === undefined ? relinked : joinPage({ ...page, block: front, body: relinked })
+    if (after === before) continue
+    changed.push({ path: rel(root, file), notes: ['cites the original source instead of a capture page'] })
+    if (options.dryRun !== true) write(file, after)
+  }
+  for (const [path, url] of urls) {
+    if (url === undefined && cited.has(path)) {
+      changed.push({ path: rel(root, path), notes: ['capture kept: it names no source_url, and a page cites it; cite the original source instead, then delete it'] })
+      continue
+    }
+    changed.push({ path: rel(root, path), notes: [url === undefined ? 'capture deleted (nothing cites it)' : `capture deleted; citations now point at ${url}`] })
+    if (options.dryRun !== true) rmSync(path, { force: true })
+  }
+  // A sources/ folder left with nothing but its index goes too.
+  const base = join(root, 'sources')
+  if (options.dryRun !== true && existsSync(base) && readdirSync(base).every(name => name === 'index.md')) rmSync(base, { recursive: true, force: true })
+  return changed
 }
 
 /**

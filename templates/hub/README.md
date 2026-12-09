@@ -5,7 +5,7 @@ The team's knowledge, one [OKF v0.3](https://github.com/open-knowledge-format/op
 | Path | What it is |
 |---|---|
 | `AGENTS.md` | Rules for agents and the **project registry** |
-| `<project>/` | One OKF bundle per project (`SCHEMA.md`, `index.md`, `log.md`, pages, `sources/`) |
+| `<project>/` | One OKF bundle per project (`SCHEMA.md`, `index.md`, `log.md`, pages; `sources/` only for files handed over as-is) |
 | `scripts/okf.js` | The shared toolchain (Node): `lint`, `index`, `links`, `log`, `drift`, `migrate` |
 | `skills/` | The official OKF agent skills `okf-generate` and `okf-consume` (Apache-2.0, see `skills/VERSION`) |
 | `published/Projects/` | Pages rendered for the Azure DevOps wiki; generated, reviewed in pull requests |

@@ -40,6 +40,8 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=smoke', '-c'
 const seed = join(work, 'seed')
 mkdirSync(join(seed, 'scripts'), { recursive: true })
 cpSync(fixture, join(seed, 'payments'), { recursive: true })
+// The fixture predates the no-capture rule: drop its sources/*.md captures (lint fails on them).
+for (const name of readdirSync(join(seed, 'payments', 'sources'))) if (name.endsWith('.md')) rmSync(join(seed, 'payments', 'sources', name))
 cpSync(okfJs, join(seed, 'scripts', 'okf.js'))
 mkdirSync(join(seed, 'published', 'Projects', 'Payments'), { recursive: true })
 writeFileSync(join(seed, 'published', 'Projects', 'Payments.md'), '# Payments\n')
@@ -120,7 +122,7 @@ const server = createServer((request, response) => {
       const pull = pulls[Number(match[1]) - 1]
       if (pull === undefined) return send(404, { message: 'Not Found' })
       if (request.method === 'PATCH') {
-        Object.assign(pull, { ...'title' in json ? { title: json.title } : {}, body: json.body })
+        Object.assign(pull, { ...'title' in json ? { title: json.title } : {}, ...'body' in json ? { body: json.body } : {}, ...'state' in json ? { state: json.state } : {} })
         git(bare, 'update-ref', `refs/pull/${String(pull.number)}/head`, `refs/heads/${pull.head}`)
       }
       return send(200, view(pull))
@@ -151,7 +153,7 @@ const tools = new Map()
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: () => () => {} }, tools: { register: (tool) => { tools.set(tool.name, tool); return () => {} } } }) },
-}, { libraryDir, skills: false, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke' } })
+}, { libraryDir, skills: false, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke', allowDelete: true } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)
@@ -231,6 +233,7 @@ check(list.pulls.length === 1 && list.pulls[0].wikis.join() === 'payments' && li
 
 // ── Publish: render the bundle into published/Projects/ in the same workspace and PR ──
 // A workbook and a diagram kept as-is under sources/, cited from the page.
+mkdirSync(join(ws, 'payments', 'sources'), { recursive: true })
 writeFileSync(join(ws, 'payments', 'sources', '2026-11-25-refund-rates.xlsx'), 'PK\x03\x04 workbook')
 writeFileSync(join(ws, 'payments', 'sources', '2026-11-25-refund-flow.png'), 'png')
 writeFileSync(join(ws, 'payments', 'concepts', 'refunds.md'), readFileSync(join(ws, 'payments', 'concepts', 'refunds.md'), 'utf8')
@@ -397,7 +400,15 @@ const reopened = must(await api('/api/okf/team/maintain', { method: 'POST', body
 check(reopened.record.id === shadow.record.id && reopened.created === false, 'Open workspace on a pending wiki reuses its workspace')
 const shadowPr = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: shadow.record.id } }), 'open the missing setup PR')
 check(shadowPr.pr?.number !== undefined && shadowPr.files.includes('shadow/SCHEMA.md') && shadowPr.files.includes('AGENTS.md'), `setup PR opened later: ${JSON.stringify(shadowPr)}`)
-for (const pull of pulls) if (pull.number === shadowPr.pr?.number) pull.state = 'closed'
+// Discard local round (testing): unsaved work asks first; then the pull request is closed, the branch and the folder are gone, and so is the pending wiki.
+writeFileSync(join(shadow.workspace, 'shadow', 'scratch.md'), 'scratch\n')
+let discarded = await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow' } })
+check(discarded.status === 409 && discarded.body.error.code === 'unsaved' && existsSync(shadow.workspace), `discard with unsaved work asks first: ${JSON.stringify(discarded.body)}`)
+discarded = must(await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow', force: true } }), 'discard')
+check(discarded.pr === shadowPr.pr?.number && discarded.prClosed && discarded.branchDeleted && discarded.folderRemoved && discarded.notes.length === 0 && !existsSync(shadow.workspace) && pulls[(shadowPr.pr?.number ?? 1) - 1].state === 'closed' && git(origin, 'branch', '--list', shadow.record.branch).trim() === '', `discard closes the pull request and removes the branch and folder: ${JSON.stringify(discarded)}`)
+status = must(await api('/api/okf/team'), 'status after discard')
+check(status.allowDiscard === true && !status.maintains.some(record => record.wiki === 'shadow') && !status.wikis.some(wiki => wiki.folder === 'shadow'), `the discarded wiki is gone from the page: ${JSON.stringify(status.maintains.map(record => record.wiki))}`)
+check((await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'shadow' } })).status === 404, 'nothing left to discard answers 404')
 
 // With the bundled okf-generate skill, New project wiki lays the bundle out and prefills /okf-generate to fill in the schema.
 {
@@ -410,7 +421,7 @@ for (const pull of pulls) if (pull.number === shadowPr.pr?.number) pull.state = 
   const made = await response.json()
   const folder = join(made.workspace ?? work, 'ledger-two')
   check(response.status === 200 && made.pr === undefined && made.setup?.skill === 'okf-generate' && made.setup.prompt.startsWith('/okf-generate ') && made.setup.prompt.includes('`ledger-two/`') && made.setup.prompt.includes('copied from `payments/`') && made.setup.prompt.includes('do not run init again') && !made.setup.prompt.includes('Use the official'), `okf-generate fills in New project wiki: ${JSON.stringify(made.setup ?? made)}`)
-  check(['SCHEMA.md', 'index.md', 'log.md', 'sources'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
+  check(['SCHEMA.md', 'index.md', 'log.md'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
   check(/^wiki_name: "Ledger Two"$/m.test(readFileSync(join(folder, 'SCHEMA.md'), 'utf8')) && /^okf_version: "0.3"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')) && /^title: "Ledger Two"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')), 'SCHEMA.md names the wiki; index.md declares OKF 0.3 and the bundle title')
 }
 
@@ -518,6 +529,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   mkdirSync(plainRound)
   writeFileSync(join(plainRound, 'AGENTS.md'), '# Team hub\n\n| Project | Bundle |\n|---|---|\n| Glossary | `glossary/` |\n')
   cpSync(fixture, join(plainRound, 'glossary'), { recursive: true })
+  for (const name of readdirSync(join(plainRound, 'glossary', 'sources'))) if (name.endsWith('.md')) rmSync(join(plainRound, 'glossary', 'sources', name))
   git(plainRound, 'init', '-q')
   git(plainRound, 'add', '-A')
   git(plainRound, 'commit', '-qm', 'hand-made hub with a wiki')

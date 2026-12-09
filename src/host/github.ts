@@ -188,6 +188,16 @@ export class GitHub {
    * @param signal - cancellation.
    * @returns the state.
    */
+  async closePull(number: number, signal?: AbortSignal): Promise<void> {
+    await this.call('PATCH', `/pulls/${String(number)}`, { state: 'closed' }, signal)
+  }
+
+  /**
+   * Whether a pull request is still open, merged or closed.
+   * @param number - the pull request.
+   * @param signal - cancellation.
+   * @returns the state.
+   */
   async pullState(number: number, signal?: AbortSignal): Promise<'open' | 'merged' | 'closed'> {
     const row = await this.call('GET', `/pulls/${String(number)}`, undefined, signal) as { state: string, merged?: boolean }
     if (row.state === 'open') return 'open'

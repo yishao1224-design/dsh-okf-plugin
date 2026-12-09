@@ -235,6 +235,7 @@ export const ROUTES = {
   teamCreate: `${API_BASE}/team/create`,
   teamMaintain: `${API_BASE}/team/maintain`,
   teamPublish: `${API_BASE}/team/publish`,
+  teamDiscard: `${API_BASE}/team/discard`,
   teamSetup: `${API_BASE}/team/setup`,
   teamInitialize: `${API_BASE}/team/initialize`,
   teamSync: `${API_BASE}/team/sync`,
@@ -351,6 +352,8 @@ export interface MaintainRecord {
   readonly pr?: { readonly number: number, readonly url: string }
   /** Its pull request merged or closed; Maintain makes a fresh workspace. */
   readonly closed?: 'merged' | 'closed'
+  /** Closed by Discard local round, not by its pull request. */
+  readonly discarded?: boolean
 }
 
 /** What the Team Wiki page shows. */
@@ -367,6 +370,8 @@ export interface TeamStatus {
   readonly finished?: readonly MaintainRecord[]
   /** Whether a token for the remote is set (pull requests need one). */
   readonly hasToken: boolean
+  /** Offer Discard local round (config `team.allowDelete`, for testing). */
+  readonly allowDiscard?: boolean
 }
 
 /** One project wiki in detail. */
@@ -469,6 +474,21 @@ export interface ReviewAnswer {
 export type SyncAnswer = MaintainAnswer | { readonly upToDate: true, readonly commit: string }
 
 /** What Publish did. */
+/** What Discard local round did. */
+export interface DiscardAnswer {
+  readonly folder: string
+  /** The round's pull request, when it had one. */
+  readonly pr?: number
+  /** The pull request was closed (abandoned on Azure DevOps). */
+  readonly prClosed: boolean
+  /** The round's branch was deleted on the remote. */
+  readonly branchDeleted: boolean
+  /** The local maintenance folder was deleted. */
+  readonly folderRemoved: boolean
+  /** What could not be done, in words. */
+  readonly notes: readonly string[]
+}
+
 export interface PublishAnswer {
   readonly record: MaintainRecord
   /** A maintenance workspace was made for it. */
