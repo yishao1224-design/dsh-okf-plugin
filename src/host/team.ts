@@ -55,7 +55,7 @@ import type { ChecksState, PullRequest, PullSummary } from './github.ts'
 import { AzureDevOps } from './azure.ts'
 import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
-import { addLogCommit, addLogLine, affectedPages, citedCommit, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
+import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
 import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
 import { appendLog, expandLinks, formatLint, initBundle, lint as lintBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
@@ -325,7 +325,7 @@ function parseStatus(output: string): { path: string, code: string }[] {
  */
 function countsAsPage(rel: string): boolean {
   if (!rel.endsWith('.md')) return false
-  if (rel === 'index.md' || rel === 'log.md') return false
+  if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md') return false
   return !rel.startsWith('sources/') && !rel.startsWith('archive/')
 }
 
@@ -1039,13 +1039,15 @@ export function openTeam(options: TeamOptions): Team {
     const folder = record.wiki
     const resource = sourceTemplate(url, commit)
     const prompt = [
+      skillPreamble(folder),
+      '',
       `Initialize the ${record.wikiName} project wiki (the OKF bundle \`${folder}/\`) from the project's code.`,
       '',
       `The code is checked out read-only at \`${rel}/\` (${url} at ${commit.slice(0, 10)}). Read it through before writing:`,
       '1. Survey: the directory tree, README and docs, build and dependency files, entry points, configuration, CI, and tests.',
       '2. Then read the main modules in full, following the code from the entry points.',
       '',
-      `Write these pages in \`${folder}/\`, following its SCHEMA.md, all as unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
+      `Write these pages in \`${folder}/\`, following its SCHEMA.md: at the bundle root, or in the folders SCHEMA.md lists under Folders (never one folder per type). If the wiki will hold more than about 20 pages, propose topic folders, one per main module, in SCHEMA.md's Folders first. All pages are unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
       '- an overview: what the project is for, who uses it, its main flows;',
       '- the architecture: the components, how they talk to each other, where data lives;',
       '- one page per main module or service: its job, key files, interfaces and dependencies;',
@@ -1356,9 +1358,9 @@ export function openTeam(options: TeamOptions): Team {
     }
     const { skill, copied, ...opened } = answer
     // No pull request yet: like any round, the person presses Open pull request when the wiki is ready.
-    if (skill === undefined) return { ...opened, ...init }
+    // The prompt names okf-generate either way: as a slash command when DSH can see it, in words when not.
     const prompt = wikiSetupPrompt(skill, opened.record, copied, init.initialize?.prompt)
-    return { ...opened, ...init, setup: { skill, prompt } }
+    return { ...opened, ...init, setup: { skill: skill ?? 'okf-generate', prompt } }
   }
 
   /**
@@ -1369,14 +1371,14 @@ export function openTeam(options: TeamOptions): Team {
    * @param code - the Initialize-from-code task to continue with, if any.
    * @returns the prompt.
    */
-  const wikiSetupPrompt = (skill: string, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
-    `/${skill} The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; SCHEMA.md, index.md and log.md are laid out. Follow the hub's AGENTS.md and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
+  const wikiSetupPrompt = (skill: string | undefined, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
+    `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; the plugin laid it out with \`node ${options.okfScript} init\` (SCHEMA.md, index.md, log.md and the type folders), so do not run init again. Follow the hub's AGENTS.md (writing, review and curation rules) and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
     copied === undefined
-      ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Ask me what the project covers if you cannot tell.'
-      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, and only rewrite the Domain for this project.`,
+      ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Leave Folders empty while the wiki is small: pages start at the bundle root. Ask me what the project covers if you cannot tell.'
+      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, rewrite the Domain for this project, and empty its Folders list (this wiki's folders come from its own modules).`,
     ...code === undefined
       ? ['When the schema is ready, tell me; I will press Open pull request.']
-      : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code],
+      : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
   ].join('\n')
 
   /** The hub's tooling: the single files Set up the hub writes (toolchain, official skills, checker, workflows). */
@@ -1424,11 +1426,16 @@ export function openTeam(options: TeamOptions): Team {
       await rm(target, { force: true })
       migrated = true
     }
-    if (migrated && options.hubTemplate !== undefined) {
+    // The rules above the project registry are the plugin's: they travel with a toolchain update.
+    if ((refresh || migrated) && options.hubTemplate !== undefined) {
       const agents = join(repo, 'AGENTS.md')
       const current = await readFile(agents, 'utf8').catch(() => undefined)
       const template = await readFile(join(options.hubTemplate.dir, 'AGENTS.md'), 'utf8').catch(() => undefined)
-      if (current !== undefined && template !== undefined) await writeFile(agents, withAgentRules(current, template))
+      const next = current === undefined || template === undefined ? undefined : withAgentRules(current, template)
+      if (next !== undefined && next !== current) {
+        await writeFile(agents, next)
+        changed = true
+      }
     }
     return { changed: changed || migrated, migrated }
   }
@@ -1600,7 +1607,7 @@ export function openTeam(options: TeamOptions): Team {
       linted = true
       for (const change of inside) {
         const rel = change.path.slice(prefix.length)
-        if (rel === 'index.md' || rel === 'log.md' || !rel.endsWith('.md')) continue
+        if (rel === 'index.md' || rel.endsWith('/index.md') || rel === 'log.md' || !rel.endsWith('.md')) continue
         const deleted = change.code.includes('D')
         const added = change.code.includes('?') || change.code.includes('A')
         const verb = rel.startsWith('sources/') ? 'Ingestion' : deleted ? 'Removal' : added ? 'Creation' : 'Update'

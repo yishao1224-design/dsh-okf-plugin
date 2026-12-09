@@ -40,7 +40,7 @@ const pythonOk = spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' 
 
 try {
   const version = run(['version'])
-  check(version.status === 0 && /^okf\.js \d{4}\.\d{2}\.\d{2} \(OKF 0\.3\)/.test(version.out), `version ${version.out}`)
+  check(version.status === 0 && /^okf\.js \d{4}\.\d{2}\.\d{2}(\.\d+)? \(OKF 0\.3\)/.test(version.out), `version ${version.out}`)
   check(readFileSync(okf, 'utf8').includes('// okf.js TOOLCHAIN_VERSION = '), 'lib/okf.js carries its version banner')
 
   // init lays out a clean v0.3 bundle.
@@ -48,27 +48,29 @@ try {
   mkdirSync(kb)
   let result = run(['init', '--name', 'Demo KB', '--description', 'A demo.'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s)'), `init ${result.out}`)
-  for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'concepts', 'sources']) check(existsSync(join(kb, file)), `init made ${file}`)
+  for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'sources']) check(existsSync(join(kb, file)), `init made ${file}`)
+  check(!existsSync(join(kb, 'concepts')) && !existsSync(join(kb, 'entities')), 'init makes no type folders: a new bundle starts flat')
+  check(readFileSync(join(kb, 'SCHEMA.md'), 'utf8').includes('# Folders') && !readFileSync(join(kb, 'SCHEMA.md'), 'utf8').includes('lives in'), 'SCHEMA.md lists folders, and types without folders')
   const index = readFileSync(join(kb, 'index.md'), 'utf8')
   check(index.startsWith('---\n') && index.includes('okf_version: "0.3"') && index.includes('title: "Demo KB"') && index.includes('description: "A demo."'), `root index frontmatter ${index}`)
 
   // A page written with a wiki-link and a footnote citation.
   writeFileSync(join(kb, 'sources', '2026-12-09-note.md'), '---\ntype: Source\ntitle: Note\ndescription: A captured note.\nsource_url: https://example.com/note\n---\n\nWidgets are blue.\n')
-  writeFileSync(join(kb, 'concepts', 'widget.md'), [
+  writeFileSync(join(kb, 'widget.md'), [
     '---', 'type: Concept', 'title: Widget', 'description: What a widget is.', 'status: stable', 'updated: 2026-12-09', 'stale_after: "2027-06-09"',
-    'sources:', '  - id: note', '    resource: ../sources/2026-12-09-note.md', '---', '', '# Widget', '',
-    'Widgets are blue.[^note] See [[gadget]] and [the schema](../SCHEMA.md).', '', '[^note]: The captured note.', '',
+    'sources:', '  - id: note', '    resource: sources/2026-12-09-note.md', '---', '', '# Widget', '',
+    'Widgets are blue.[^note] See [[gadget]] and [the schema](SCHEMA.md).', '', '[^note]: The captured note.', '',
   ].join('\n'))
-  writeFileSync(join(kb, 'concepts', 'gadget.md'), [
+  writeFileSync(join(kb, 'gadget.md'), [
     '---', 'type: Concept', 'title: Gadget', 'description: What a gadget is.', 'status: draft', 'updated: 2026-12-09', '---', '', '# Gadget', '', 'Goes with a [widget](widget.md).', '',
   ].join('\n'))
   result = run(['links'], kb)
   check(result.status === 0 && result.out.includes('expanded 1'), `links ${result.out}`)
-  check(readFileSync(join(kb, 'concepts', 'widget.md'), 'utf8').includes('[Gadget](gadget.md)'), 'links writes a file-relative link')
+  check(readFileSync(join(kb, 'widget.md'), 'utf8').includes('[Gadget](gadget.md)'), 'links writes a file-relative link')
   result = run(['index'], kb)
   const reindexed = readFileSync(join(kb, 'index.md'), 'utf8')
-  check(result.status === 0 && reindexed.includes('title: "Demo KB"') && reindexed.includes('description: "A demo."') && reindexed.includes('(concepts/widget.md)') && reindexed.includes('*(draft)*'), `index keeps the root frontmatter and lists pages ${reindexed}`)
-  result = run(['log', 'Add: [Widget](concepts/widget.md)'], kb)
+  check(result.status === 0 && reindexed.includes('title: "Demo KB"') && reindexed.includes('description: "A demo."') && reindexed.includes('(widget.md)') && reindexed.includes('*(draft)*'), `index keeps the root frontmatter and lists pages ${reindexed}`)
+  result = run(['log', 'Add: [Widget](widget.md)'], kb)
   check(result.status === 0 && /^## \d{4}-\d{2}-\d{2}$/m.test(readFileSync(join(kb, 'log.md'), 'utf8')), `log ${result.out}`)
   result = run(['lint'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle lints clean ${result.out}`)
@@ -78,25 +80,53 @@ try {
   } else console.log('okf-smoke: python3 with PyYAML not found; official validator not exercised')
 
   // Lint catches what the project rules forbid.
-  writeFileSync(join(kb, 'concepts', 'bad.md'), [
+  writeFileSync(join(kb, 'bad.md'), [
     '---', 'type: Concept', 'title: Bad', 'description: Broken.', 'status: active', 'lifecycle: active', 'updated: 2026-12-09', 'stale_after: someday', '---', '', '# Bad', '',
   ].join('\n'))
-  writeFileSync(join(kb, 'concepts', 'old.md'), '---\ntype: Concept\ntitle: Old\ndescription: Gone.\nstatus: deprecated\nupdated: 2026-12-09\n---\n\n# Old\n')
+  writeFileSync(join(kb, 'old.md'), '---\ntype: Concept\ntitle: Old\ndescription: Gone.\nstatus: deprecated\nupdated: 2026-12-09\n---\n\n# Old\n')
   writeFileSync(join(kb, 'notes.md'), '# not a concept\n')
   result = run(['lint'], kb)
   check(result.status === 1, `lint fails on bad pages ${result.out}`)
-  for (const expected of ['concepts/bad.md', 'concepts/old.md', 'stale_after', 'lifecycle']) check(result.out.includes(expected), `lint reports ${expected}: ${result.out}`)
+  for (const expected of ['bad.md', 'old.md', 'stale_after', 'lifecycle']) check(result.out.includes(expected), `lint reports ${expected}: ${result.out}`)
   check(/WARN: .*notes\.md/.test(result.out) && !/ERROR: .*notes\.md/.test(result.out), `a .md without frontmatter is a warning, not an error ${result.out}`)
-  rmSync(join(kb, 'concepts', 'bad.md'))
-  rmSync(join(kb, 'concepts', 'old.md'))
+  rmSync(join(kb, 'bad.md'))
+  rmSync(join(kb, 'old.md'))
   rmSync(join(kb, 'notes.md'))
 
   // Overdue stale_after is reported; malformed is never fresh.
-  const widget = join(kb, 'concepts', 'widget.md')
+  const widget = join(kb, 'widget.md')
   writeFileSync(widget, readFileSync(widget, 'utf8').replace('stale_after: "2027-06-09"', 'stale_after: "2020-01-01"'))
   result = run(['lint'], kb)
-  check(/WARN: \/concepts\/widget\.md: review overdue/.test(result.out), `an overdue page is reported ${result.out}`)
+  check(/WARN: \/widget\.md: review overdue/.test(result.out), `an overdue page is reported ${result.out}`)
   writeFileSync(widget, readFileSync(widget, 'utf8').replace('stale_after: "2020-01-01"', 'stale_after: "2027-06-09"'))
+
+  // Topic folders: only the ones SCHEMA.md lists; move repoints every link; each folder gets an index.md.
+  mkdirSync(join(kb, 'stray'))
+  writeFileSync(join(kb, 'stray', 'lost.md'), '---\ntype: Concept\ntitle: Lost\ndescription: In an unlisted folder.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Lost\n\nSee [widget](../widget.md).\n')
+  result = run(['lint'], kb)
+  check(result.status === 0 && /folder 'stray\/' is not in SCHEMA/.test(result.out), `a new bundle lists no folders, so a page in one is reported: ${result.out}`)
+  const schemaPath = join(kb, 'SCHEMA.md')
+  writeFileSync(schemaPath, readFileSync(schemaPath, 'utf8').replace('*(none yet: every page is at the bundle root)*', '- `parts/` — the parts of a widget'))
+  result = run(['lint'], kb)
+  check(/WARN: \/stray\/lost\.md: folder 'stray\/' is not in SCHEMA\.md's Folders/.test(result.out) && !/payments/.test(result.out), `a page in an unlisted folder is reported (the commented example is not a folder): ${result.out}`)
+  rmSync(join(kb, 'stray'), { recursive: true })
+  result = run(['move', 'gadget.md', 'parts/'], kb)
+  check(result.status === 0 && existsSync(join(kb, 'parts', 'gadget.md')) && !existsSync(join(kb, 'gadget.md')), `move ${result.out}`)
+  check(readFileSync(widget, 'utf8').includes('[Gadget](parts/gadget.md)') && readFileSync(join(kb, 'parts', 'gadget.md'), 'utf8').includes('[widget](../widget.md)'), `move repoints links to the page and from it: ${readFileSync(widget, 'utf8')}`)
+  result = run(['index'], kb)
+  const folderIndex = readFileSync(join(kb, 'parts', 'index.md'), 'utf8')
+  const rootIndex = readFileSync(join(kb, 'index.md'), 'utf8')
+  check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('# Folders\n\n* [Parts](parts/) - the parts of a widget\n* [Sources](sources/)') && !rootIndex.includes('gadget.md') && rootIndex.includes('(widget.md)') && readFileSync(join(kb, 'sources', 'index.md'), 'utf8').includes('(2026-12-09-note.md)'), `each index lists only its own folder; the root links the folder indexes: ${rootIndex}\n${folderIndex}`)
+  result = run(['lint', ...pythonOk ? ['--official', '--validator', validator] : []], kb)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle with a topic folder lints clean ${result.out}`)
+  writeFileSync(join(kb, 'parts', 'index.md'), '---\ntitle: x\n---\n# Parts\n')
+  check(run(['lint'], kb).status === 1, 'an index.md below the root with frontmatter is an error')
+  run(['index'], kb)
+  for (let n = 0; n < 21; n += 1) writeFileSync(join(kb, `page-${String(n)}.md`), `---\ntype: Concept\ntitle: Page ${String(n)}\ndescription: Filler.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Page\n`)
+  result = run(['lint'], kb)
+  check(/INFO: 2\d pages at the bundle root; propose topic folders/.test(result.out), `a crowded root suggests topic folders: ${result.out}`)
+  for (let n = 0; n < 21; n += 1) rmSync(join(kb, `page-${String(n)}.md`))
+  run(['index'], kb)
 
   // drift pins a repo file by blob and notices when it moves.
   const repo = join(work, 'repo')
@@ -106,8 +136,8 @@ try {
   cpSync(kb, join(repo, 'kb'), { recursive: true })
   const blob = run(['drift', '--hash', join(repo, 'config.yml')], repo).out.trim()
   check(/^[0-9a-f]{12}$/.test(blob), `drift --hash ${blob}`)
-  const pinned = join(repo, 'kb', 'concepts', 'widget.md')
-  writeFileSync(pinned, readFileSync(pinned, 'utf8').replace('sources:\n', `sources:\n  - id: config\n    resource: ../../config.yml\n    blob: ${blob}\n`))
+  const pinned = join(repo, 'kb', 'widget.md')
+  writeFileSync(pinned, readFileSync(pinned, 'utf8').replace('sources:\n', `sources:\n  - id: config\n    resource: ../config.yml\n    blob: ${blob}\n`))
   result = run(['drift', '--bundle', join(repo, 'kb')], repo)
   check(result.status === 0 && result.out.includes('0 stale of 1'), `drift is quiet while the file holds ${result.out}`)
   writeFileSync(join(repo, 'config.yml'), 'colour: red\n')

@@ -4,7 +4,7 @@
  *
  *     <folder>/            the folder IS the bundle (no subfolder):
  *       SCHEMA.md index.md log.md
- *       concepts/ entities/ comparisons/ queries/ archive/ sources/
+ *       sources/           raw captures; pages start at the root (topic folders come later, listed in SCHEMA.md)
  *       scripts/okf.js     the plugin's toolchain (lint, index, links, log, drift, migrate)
  *       AGENTS.md          how an agent works in this knowledge base
  *       .gitignore
@@ -139,8 +139,11 @@ function agentsText(name: string): string {
     '',
     '- Write and change pages with the official `okf-generate` skill; answer questions from the bundle with `okf-consume`.',
     '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time).',
-    '- Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
+    '- Never mark content you wrote or changed as reviewed. Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
+    '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',
+    '- Deprecate, don\'t delete: a replaced page gets `status: deprecated` with `superseded_by` (merge, split, rename, move), or a `## Deprecation` section; archive it under `archive/` only once nothing links to it.',
     '- Never edit files under `sources/` after they are captured.',
+    '- Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with `node scripts/okf.js move`.',
     '- `scripts/`, this file and other hidden or tool folders are not pages.',
     '- After editing, run `node scripts/okf.js links`, `index`, `log "**Update**: …"` and `lint`, and fix what lint reports (`lint --official` also runs the official validator, which needs Python and PyYAML).',
     '',

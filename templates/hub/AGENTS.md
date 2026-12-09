@@ -6,26 +6,85 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 
 ## How to use it
 
-1. Find the project in the registry, then read `<Bundle>/index.md` and the pages it lists.
-   To answer from a bundle, use the official `okf-consume` skill (`skills/okf-consume/`):
+1. Find the project in the registry, then read `<Bundle>/SCHEMA.md`, `<Bundle>/index.md`
+   and the newest entries of `<Bundle>/log.md` before you change anything.
+   Update an existing page rather than writing a duplicate.
+2. **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
    it reports each page's trust tier, status and freshness.
-2. To write or change pages, use the official `okf-generate` skill (`skills/okf-generate/`),
-   and follow `<Bundle>/SCHEMA.md` (page types, tags and Team rules) on top of it.
-   - Every page an agent writes or changes is an unreviewed draft: `status: draft`,
-     `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`.
-   - Record a `verified` entry by `human:<id>` only when that person confirmed the
-     content and gave their id. A pull request that records a human review always
-     waits for a person. People can also use Mark reviewed on DSH's Team Wiki page.
-3. Never edit anything under a bundle's `sources/`; capture a new dated file instead.
-4. Run `node scripts/okf.js lint --bundle <Bundle> --official` before proposing a change
-   (`--official` adds the official validator, which needs Python 3.9+ and PyYAML).
-   `node scripts/okf.js links|index|log|drift|migrate --bundle <Bundle>` do the other chores.
+3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
+   `<Bundle>/SCHEMA.md` (page types, tags, review cycle and Team rules) on top of it.
+   Lay out a new bundle with `node scripts/okf.js init --bundle <Bundle>` first,
+   then fill it in with okf-generate.
+4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
+   before proposing a change, and add a `log` entry per change.
+   `--official` adds the official validator, which needs Python 3.9+ and PyYAML.
 5. Propose changes as a pull request that touches one project only.
    A pull request that only adds or edits unreviewed pages may merge automatically;
    anything else waits for a person.
 6. `published/Projects/` is generated (the Publish button in DSH's Team Wiki page)
    and synced to the Azure DevOps wiki after merge. Do not edit it by hand.
-7. `scripts/okf.js`, `skills/` and `.github/wiki/` are kept up to date by the plugin. Do not edit them.
+7. `scripts/okf.js`, `skills/`, `.github/wiki/` and this section of AGENTS.md (everything
+   above the project registry) are kept up to date by the plugin. Do not edit them.
+
+## Writing rules
+
+- Every page an agent writes or changes is an unreviewed draft: `status: draft`,
+  `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`, `updated: <today>`.
+  Keep existing `verified` entries: they are history.
+- Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
+  pages with relative links.
+- Never edit an existing file under a bundle's `sources/`; capture a new dated file
+  (`sources/YYYY-MM-DD-<slug>.<ext>`) instead.
+- Do not change `SCHEMA.md` unless a person asks for it.
+- **Folders.** A page lives at the bundle root, or in a folder the bundle's `SCHEMA.md`
+  lists under *Folders*. Folders group pages by topic (for a code project: by main
+  module), never by type; the `type` field already says that. Never make up a folder.
+  When the root holds more than about 20 pages, propose topic folders as a `SCHEMA.md`
+  change (a person reviews it), then move pages with
+  `node scripts/okf.js move <page> <folder>/`, which repoints every link.
+  `sources/` (raw captures) and `archive/` (retired pages) are the only fixed folders.
+  `node scripts/okf.js index` gives each folder its own `index.md`.
+
+## Review rules
+
+A page is *reviewed* when its newest `verified` entry is by `human:<id>` and is not
+older than its `generated.at`. Anything else is unverified, however good it looks.
+
+- **Agents never review their own work.** Never mark content you wrote or changed
+  in this session as reviewed, and never set `status: stable` on it.
+- Record a `verified` entry by `human:<id>` only when that person, in the conversation,
+  confirmed the content and gave you their id. Never take an id from git, the login
+  or a commit. Otherwise ask them to use **Mark reviewed** on DSH's Team Wiki page,
+  which also sets `stale_after` from the bundle's review cycle.
+  A pull request that records a human review always waits for a person.
+- **The review queue** is every stable page tagged `needs-review`, or whose
+  `stale_after` has passed (or cannot be parsed), plus what `node scripts/okf.js drift`
+  reports. Work it by re-reading each page against its sources:
+  - still true: change nothing (any edit makes it an unreviewed draft again) and tell
+    the person it is ready for Mark reviewed, which also drops the `needs-review` tag;
+  - changed: rewrite it as a draft, re-pin the sources you re-read
+    (`node scripts/okf.js drift --hash <file>`);
+  - sources disagree: say so in the body, tag it `contested`, and ask a person;
+  - wrong or obsolete: deprecate it (see below).
+- When you find a contradiction or a moved source and cannot fix it now, tag the
+  page `needs-review` and say why in the log entry.
+
+## Curation rules
+
+- **Deprecate, don't delete.** A wrong or replaced page gets `status: deprecated` and
+  either `superseded_by: <relative link>` or a `## Deprecation` section saying why.
+  The body must say it too, for readers that ignore frontmatter.
+- **Merge duplicates** into the better page; the other becomes a short deprecated page
+  with `superseded_by` pointing at it. Repoint the links to it.
+- **Split** a page that covers several subjects into one page each; the old path keeps
+  a short page linking to them (deprecated with `superseded_by` when one page replaces it).
+- **Rename or move** a page by leaving a deprecated page at the old path with
+  `superseded_by` to the new one, and repoint the links.
+- **Archive** a deprecated page by moving it under `<Bundle>/archive/` only once nothing
+  links to it (`grep` the bundle for its path; `lint` reports broken links). Archived pages are
+  history: never edit them.
+- Delete a file only when it is unreferenced and a person asked for it.
+- Every curation step is a `log` entry naming the pages involved.
 
 ## Project registry
 

@@ -223,7 +223,7 @@ check(pulls[0].labels.includes('wiki-auto-merge') && pulls[0].base === 'main' &&
 check(seen.filter(line => line.includes('/pulls')).every(line => line.endsWith('auth=yes')), 'GitHub calls carry the token')
 const log = readFileSync(join(ws, 'okf', 'payments', 'log.md'), 'utf8')
 check(log.includes('**Creation**: [Release Process](concepts/release-process.md) — Add the release process page'), `log line: ${log.slice(0, 300)}`)
-check(readFileSync(join(ws, 'okf', 'payments', 'index.md'), 'utf8').includes('concepts/release-process.md'), 'index.md lists the new page')
+check(readFileSync(join(ws, 'okf', 'payments', 'concepts', 'index.md'), 'utf8').includes('(release-process.md)') && readFileSync(join(ws, 'okf', 'payments', 'index.md'), 'utf8').includes('(concepts/)'), 'the folder index lists the new page, the root index the folder')
 check(git(origin, 'rev-parse', `refs/heads/${record.branch}`) === git(ws, 'rev-parse', 'HEAD'), 'the branch is pushed')
 check(git(ws, 'log', '-1', '--format=%B').includes(`Wiki-Workspace: ${record.id}`), 'the commit names its workspace')
 
@@ -258,7 +258,7 @@ check(list.pulls[0].eligible === false && list.pulls[0].reasons.some(reason => r
 
 // ── Lint failure: nothing is committed ──
 const head = git(ws, 'rev-parse', 'HEAD')
-writeFileSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'), '---\ntype: Entity\ntitle: Broken\ndescription: d\nstatus: draft\nupdated: 2026-11-19\n---\nbody\n')
+writeFileSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'), '---\ntype: Concept\ntitle: Broken\ndescription: d\nstatus: active\nupdated: 2026-11-19\n---\nbody\n')
 answer = await api('/api/okf/team/open-pr', { method: 'POST', body: { id: record.id } })
 check(answer.status === 422 && answer.body.error.code === 'lint-failed' && git(ws, 'rev-parse', 'HEAD') === head, `lint failure: ${JSON.stringify(answer.body).slice(0, 300)}`)
 rmSync(join(ws, 'okf', 'payments', 'concepts', 'broken.md'))

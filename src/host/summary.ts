@@ -32,12 +32,12 @@ function count(n: number, one: string, many = `${one}s`): string {
  * @returns the suggestion.
  */
 export function suggestPr(wiki: string, files: readonly SummaryFile[], options: { readonly isNew?: boolean, readonly published?: number } = {}): PrSuggestion {
-  const isPage = (file: SummaryFile): boolean => file.path.endsWith('.md') && !['index.md', 'log.md', 'SCHEMA.md'].includes(file.path) && !file.path.startsWith('sources/') && !file.path.startsWith('archive/')
+  const isPage = (file: SummaryFile): boolean => file.path.endsWith('.md') && !['index.md', 'log.md', 'SCHEMA.md'].includes(file.path) && !file.path.endsWith('/index.md') && !file.path.startsWith('sources/') && !file.path.startsWith('archive/')
   const pages = files.filter(isPage)
   const added = pages.filter(file => file.status === 'added')
   const modified = pages.filter(file => file.status === 'modified')
   const deleted = pages.filter(file => file.status === 'deleted')
-  const captures = files.filter(file => file.path.startsWith('sources/') && file.status === 'added')
+  const captures = files.filter(file => file.path.startsWith('sources/') && !file.path.endsWith('/index.md') && file.status === 'added')
   const schema = files.some(file => file.path === 'SCHEMA.md')
   const published = options.published ?? 0
 
