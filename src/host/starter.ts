@@ -136,7 +136,7 @@ function agentsText(name: string): string {
     '',
     '## Rules',
     '',
-    '- Write and change pages with the official `okf-generate` skill; answer questions from the bundle with `okf-consume`.',
+    '- Write and change pages with the official `okf-generate` skill; answer questions from the bundle with `okf-consume`. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft `type: Query` page).',
     '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time).',
     '- Never mark content you wrote or changed as reviewed. Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
     '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',

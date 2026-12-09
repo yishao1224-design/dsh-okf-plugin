@@ -40,7 +40,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.4'
+export const TOOLCHAIN_VERSION = '2026.12.09.5'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -1045,7 +1045,7 @@ particular to this bundle: its domain, page types, folders, tags and team rules.
 | \`Concept\` | An idea, definition, method, or explanation |
 | \`Entity\` | A concrete nameable thing (person, org, system, dataset, tool) |
 | \`Comparison\` | Structured X-vs-Y |
-| \`Query\` | A filed answer to a real question |
+| \`Query\` | A saved answer to a real question (see *Saved answers* below) |
 | \`Schema\` | This file only |
 
 A page's type is its \`type\` field; folders do not encode it. Add a type here
@@ -1093,6 +1093,13 @@ run \`index\`: each folder gets its own \`index.md\`.
 - **Link** related pages with ordinary relative Markdown links where it helps
   the reader. There is no minimum; a page only must not be an orphan: another
   page links to it, or an index lists it (\`okf.js index\` does that).
+- **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
+  answer took real work and the user asks to keep it, write it with
+  \`okf-generate\` as a \`type: Query\` page, \`status: draft\`: the question as
+  the title, the conclusion first, then the reasoning. Link the pages it drew
+  on and list their own \`sources\` it relies on. It is reviewed like any page;
+  when the answer later becomes a stable fact, fold it into a Concept and
+  deprecate the Query with \`superseded_by\`.
 - **Folders come from this file.** Put a page at the root or in a folder
   listed under *Folders*. Past about ${String(FLAT_PAGE_LIMIT)} pages at the root, propose topic
   folders (a change to this file) instead of making them up.

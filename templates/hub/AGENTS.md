@@ -11,6 +11,7 @@ project's code repository are pointed here by that repository's own AGENTS.md.
    Update an existing page rather than writing a duplicate.
 2. **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
    it reports each page's trust tier, status and freshness.
+   It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md`.
 3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
    `<Bundle>/SCHEMA.md` (page types, tags, review cycle and Team rules) on top of it.
    Lay out a new bundle with `node scripts/okf.js init --bundle <Bundle>` first,
