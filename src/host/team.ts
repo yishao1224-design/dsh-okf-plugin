@@ -321,7 +321,7 @@ function parseStatus(output: string): { path: string, code: string }[] {
 /**
  * Whether a bundle-relative page path is a wiki page the counts include.
  * @param rel - the path.
- * @returns false for index.md, log.md, captures and archived pages.
+ * @returns false for index.md, log.md, files under sources/ and archived pages.
  */
 function countsAsPage(rel: string): boolean {
   if (!rel.endsWith('.md')) return false
@@ -1055,7 +1055,7 @@ export function openTeam(options: TeamOptions): Team {
       '- how to build, run, test and deploy it, with the exact commands;',
       '- conventions, pitfalls and open questions you noticed.',
       '',
-      `Back every claim with the code: capture the few key files (README, main configuration, schemas) as dated files under \`${folder}/sources/\`, list what a page relies on in its \`sources\` (resource: ${resource}), and cite each claim with a footnote whose label is the source id. Summarize; do not copy code wholesale.`,
+      `Back every claim with the code: list the files a page relies on in its \`sources\`, each by its URL at this commit (resource: ${resource}), and cite each claim with a footnote whose label is the source id. Never copy a source into the wiki: no capture pages, nothing under \`${folder}/sources/\` (lint fails on a Markdown copy). Summarize; do not copy code wholesale.`,
       `Link the pages to each other with relative links, then run \`node ${options.okfScript} links --bundle ${folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
       `Never edit anything under \`.code/\`. When you are done, give me a short summary of what you wrote and what you were unsure about; I will press Open pull request.`,
     ].join('\n')

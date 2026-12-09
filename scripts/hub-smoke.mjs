@@ -40,6 +40,8 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=smoke', '-c'
 const seed = join(work, 'seed')
 mkdirSync(join(seed, 'scripts'), { recursive: true })
 cpSync(fixture, join(seed, 'payments'), { recursive: true })
+// The fixture predates the no-capture rule: drop its sources/*.md captures (lint fails on them).
+for (const name of readdirSync(join(seed, 'payments', 'sources'))) if (name.endsWith('.md')) rmSync(join(seed, 'payments', 'sources', name))
 cpSync(okfJs, join(seed, 'scripts', 'okf.js'))
 mkdirSync(join(seed, 'published', 'Projects', 'Payments'), { recursive: true })
 writeFileSync(join(seed, 'published', 'Projects', 'Payments.md'), '# Payments\n')
@@ -231,6 +233,7 @@ check(list.pulls.length === 1 && list.pulls[0].wikis.join() === 'payments' && li
 
 // ── Publish: render the bundle into published/Projects/ in the same workspace and PR ──
 // A workbook and a diagram kept as-is under sources/, cited from the page.
+mkdirSync(join(ws, 'payments', 'sources'), { recursive: true })
 writeFileSync(join(ws, 'payments', 'sources', '2026-11-25-refund-rates.xlsx'), 'PK\x03\x04 workbook')
 writeFileSync(join(ws, 'payments', 'sources', '2026-11-25-refund-flow.png'), 'png')
 writeFileSync(join(ws, 'payments', 'concepts', 'refunds.md'), readFileSync(join(ws, 'payments', 'concepts', 'refunds.md'), 'utf8')
@@ -410,7 +413,7 @@ for (const pull of pulls) if (pull.number === shadowPr.pr?.number) pull.state = 
   const made = await response.json()
   const folder = join(made.workspace ?? work, 'ledger-two')
   check(response.status === 200 && made.pr === undefined && made.setup?.skill === 'okf-generate' && made.setup.prompt.startsWith('/okf-generate ') && made.setup.prompt.includes('`ledger-two/`') && made.setup.prompt.includes('copied from `payments/`') && made.setup.prompt.includes('do not run init again') && !made.setup.prompt.includes('Use the official'), `okf-generate fills in New project wiki: ${JSON.stringify(made.setup ?? made)}`)
-  check(['SCHEMA.md', 'index.md', 'log.md', 'sources'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
+  check(['SCHEMA.md', 'index.md', 'log.md'].every(name => readdirSync(folder).includes(name)) && readFileSync(join(made.workspace, 'AGENTS.md'), 'utf8').includes('| Ledger Two |'), `the bundle is laid out and the registry row written: ${readdirSync(folder).join(',')}`)
   check(/^wiki_name: "Ledger Two"$/m.test(readFileSync(join(folder, 'SCHEMA.md'), 'utf8')) && /^okf_version: "0.3"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')) && /^title: "Ledger Two"$/m.test(readFileSync(join(folder, 'index.md'), 'utf8')), 'SCHEMA.md names the wiki; index.md declares OKF 0.3 and the bundle title')
 }
 
@@ -518,6 +521,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   mkdirSync(plainRound)
   writeFileSync(join(plainRound, 'AGENTS.md'), '# Team hub\n\n| Project | Bundle |\n|---|---|\n| Glossary | `glossary/` |\n')
   cpSync(fixture, join(plainRound, 'glossary'), { recursive: true })
+  for (const name of readdirSync(join(plainRound, 'glossary', 'sources'))) if (name.endsWith('.md')) rmSync(join(plainRound, 'glossary', 'sources', name))
   git(plainRound, 'init', '-q')
   git(plainRound, 'add', '-A')
   git(plainRound, 'commit', '-qm', 'hand-made hub with a wiki')

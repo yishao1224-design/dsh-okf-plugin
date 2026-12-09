@@ -272,7 +272,7 @@ export function syncPrompt(task: SyncTask): string {
     `- Re-point the \`sources\` you re-read at the new commit (resource: ${task.resource}).`,
     '- Add a page for a new module or concept no page covers, at the root or in the folder SCHEMA.md lists for that area (propose a new folder in SCHEMA.md rather than making one up). For something removed, mark its page deprecated with a `## Deprecation` section (or `superseded_by` when another page replaces it); do not delete it.',
     '- Skip changes that do not change what the wiki says (tests, formatting, refactors with the same behaviour).',
-    `- Capture a changed key file under \`${task.folder}/sources/\` as a new dated file only if a page needs it; never edit an existing capture.`,
+    `- Never copy a source into the wiki (no capture pages, nothing new under \`${task.folder}/sources/\`): cite it by its URL at the new commit.`,
     `- Add a log entry, run \`node scripts/okf.js links --bundle ${task.folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
     `- log.md already has a **Sync** entry recording \`code_commit: ${task.to}\`; keep it, and add your own entry for the pages you changed.`,
     '',
