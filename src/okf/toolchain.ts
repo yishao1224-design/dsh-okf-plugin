@@ -40,7 +40,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.3'
+export const TOOLCHAIN_VERSION = '2026.12.09.4'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -571,16 +571,13 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       for (const tag of tags) if (!tagsKnown.has(tag)) warnings.push(`${r}: tag '${tag}' is not in SCHEMA.md's tag taxonomy`)
     }
 
-    // links
-    let outbound = 0
+    // links (no minimum: a page only has to be reachable, see the orphan check below)
     for (const match of prose.matchAll(LINK_RE)) {
       const target = resolveTarget(match[1] ?? '', page.path, root)
       if (target === undefined) continue
       if (!inside(target, root)) continue
-      outbound += 1
       if (target.endsWith('.md') && !known.has(target) && !RESERVED.has(target.split(sep).at(-1) ?? '') && !existsSync(target)) infos.push(`${r}: link to a not-yet-written page (${match[1] ?? ''})`)
     }
-    if ((status === 'stable' || status === '') && !archived && outbound < 2) warnings.push(`${r}: only ${String(outbound)} outbound bundle link(s); link at least 2 related pages`)
 
     for (const match of prose.matchAll(WIKILINK_RE)) {
       const found = resolveWikilink(match[1] ?? '', byKey, root)
@@ -589,7 +586,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       else warnings.push(`${r}: unexpanded wiki-link [[${match[1] ?? ''}]]; run 'okf.js links' (OKF readers do not follow [[…]])`)
     }
 
-    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no inbound links and not in index.md (run 'okf.js index')`)
+    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no page links to it and no index.md lists it (run 'okf.js index')`)
   }
 
   // Source files kept as-is: cited, dated, and small enough for git.
@@ -1093,8 +1090,9 @@ run \`index\`: each folder gets its own \`index.md\`.
 - **Cite each claim** with a footnote whose label is a \`sources[].id\`
   (\`…excludes tax.[^refund-policy]\`). Pin a repository file a page rests on
   with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
-- **Link** related pages with ordinary relative Markdown links; a stable page
-  links at least two.
+- **Link** related pages with ordinary relative Markdown links where it helps
+  the reader. There is no minimum; a page only must not be an orphan: another
+  page links to it, or an index lists it (\`okf.js index\` does that).
 - **Folders come from this file.** Put a page at the root or in a folder
   listed under *Folders*. Past about ${String(FLAT_PAGE_LIMIT)} pages at the root, propose topic
   folders (a change to this file) instead of making them up.

@@ -80,6 +80,16 @@ try {
     check(result.status === 0 && result.out.includes('lint: 0 error(s)') && !result.out.includes('skipped'), `the official validator passes ${result.out}`)
   } else console.log('okf-smoke: python3 with PyYAML not found; official validator not exercised')
 
+  // No minimum number of links: a stable page that links nowhere is fine once an index lists it.
+  writeFileSync(join(kb, 'lonely.md'), '---\ntype: Concept\ntitle: Lonely\ndescription: Links nowhere.\nstatus: stable\nupdated: 2026-12-09\nstale_after: "2027-06-09"\n---\n\n# Lonely\n\nNo links here.\n')
+  result = run(['lint'], kb)
+  check(/WARN: \/lonely\.md: orphan/.test(result.out) && !/outbound/.test(result.out), `an unlisted page is an orphan, and no link count is asked: ${result.out}`)
+  run(['index'], kb)
+  result = run(['lint'], kb)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `a stable page with no links lints clean once indexed: ${result.out}`)
+  rmSync(join(kb, 'lonely.md'))
+  run(['index'], kb)
+
   // Lint catches what the project rules forbid.
   writeFileSync(join(kb, 'bad.md'), [
     '---', 'type: Concept', 'title: Bad', 'description: Broken.', 'status: active', 'lifecycle: active', 'updated: 2026-12-09', 'stale_after: someday', '---', '', '# Bad', '',
