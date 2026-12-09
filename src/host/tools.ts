@@ -172,7 +172,7 @@ export function wikiTools(team: Team): ToolDefinition[] {
   const openPr: ToolDefinition = {
     name: TOOL_NAMES.openPr,
     description: [
-      'Team Wiki: Open pull request. Commits the project wiki\'s maintenance workspace (marking pages the agent wrote as unreviewed drafts), runs okf.py lint, pushes the wiki branch and opens or updates its pull request on the hub.',
+      'Team Wiki: Open pull request. Commits the project wiki\'s maintenance workspace (marking pages the agent wrote as unreviewed drafts), runs the OKF toolchain\'s lint, pushes the wiki branch and opens or updates its pull request on the hub.',
       'Call it after finishing the task wiki_sync_from_code gave. If lint fails nothing is pushed: fix what it reports and call it again.',
       'A person reviews and merges the pull request; this tool never merges.',
     ].join(' '),

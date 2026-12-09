@@ -1,0 +1,1040 @@
+/**
+ * The OKF toolchain: the bundle chores the official OKF skills leave to the
+ * project, ported from knowledgeAgent's retired `scripts/okf.py`.
+ *
+ * Conformance to the OKF v0.3 spec is the official validator's job
+ * (`skills/okf-generate/scripts/validate.py`, see {@link runOfficialValidator}).
+ * This module keeps what is particular to a team wiki bundle:
+ *
+ * - `lint`: the bundle's own conventions (SCHEMA.md's type registry and tag
+ *   taxonomy, deprecated pages say why, `sources/` files are cited and small,
+ *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans)
+ *   plus the few spec rules a bundle must never break, so it still guards a
+ *   machine without Python;
+ * - `index`: regenerate the root `index.md`, keeping its frontmatter (SPEC §8.1);
+ * - `links`: expand `[[slug]]` authoring shorthand into file-relative links;
+ * - `log`: add a dated entry to `log.md`;
+ * - `drift`: compare pinned `blob:` shas of cited repository files;
+ * - `migrate`: the mechanical v0.2 → v0.3 steps and the retired `lifecycle` key;
+ * - `init`: lay out a new bundle.
+ *
+ * Node built-ins only and synchronous: it runs inside the plugin's Host, and
+ * as `lib/okf.js` in a wiki repository's CI and in agents' shells.
+ *
+ * @module
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import { list, parsePage, text } from '../host/frontmatter.ts'
+import type { FrontValue } from '../host/frontmatter.ts'
+import { dropKeys, joinPage, keyLines, setKeys, sourceEntries, splitPage } from '../host/review.ts'
+import { freshness } from './time.ts'
+
+/** The OKF version the toolchain writes and checks. */
+export const OKF_VERSION = '0.3'
+/**
+ * The toolchain's own version, as a date. Bump it on every change to this
+ * module: the plugin compares it with a wiki repository's `scripts/okf.js`
+ * to decide whether that copy is out of date.
+ */
+export const TOOLCHAIN_VERSION = '2026.12.09'
+/** OKF `status` values (SPEC §5.4). */
+export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
+/** The persistent "re-check this" flag on a stable page. */
+export const REVIEW_TAG = 'needs-review'
+/** Files OKF reserves at every level (SPEC §3.1). */
+export const RESERVED = new Set(['index.md', 'log.md'])
+/** Top-level folders of a bundle that is its project's root: tools, never pages. */
+export const ROOT_TOOL_DIRS = new Set(['scripts', 'skills', 'node_modules', 'dist', '__pycache__'])
+/** Project files beside the pages of a bundle that is its project's root. */
+export const ROOT_PROJECT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE.md'])
+/** The retired `lifecycle` key and the status each value maps to. */
+const LEGACY_LIFECYCLE_STATUS: Readonly<Record<string, string>> = { draft: 'draft', active: 'stable', needs_review: 'stable', deprecated: 'deprecated', archived: 'deprecated' }
+/** A source file past this size is heavy for git; past the second, a git host refuses it. */
+const SOURCE_FILE_WARN_BYTES = 50 * 1024 * 1024
+const SOURCE_FILE_MAX_BYTES = 100 * 1024 * 1024
+const SOURCE_FILE_IGNORE = new Set(['.gitkeep', '.ds_store', 'thumbs.db', 'desktop.ini'])
+/** Folders `init` makes. */
+export const BUNDLE_DIRS = ['concepts', 'entities', 'comparisons', 'queries', 'archive', 'sources']
+/** The index sections, in order; other top-level folders follow alphabetically. */
+const SECTION_ORDER = ['concepts', 'entities', 'comparisons', 'queries', 'sources', 'archive']
+
+const LINK_RE = /(?<!!)\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+const WIKILINK_RE = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g
+const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\](?!:)/g
+const TAG_DEF_RE = /^\s*[-*]\s+`([A-Za-z0-9_-]+)`/gm
+const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|([^|]*)\|/gm
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
+
+/** What lint found. */
+export interface LintReport {
+  readonly errors: string[]
+  readonly warnings: string[]
+  readonly infos: string[]
+  /** How many concept files were checked. */
+  readonly concepts: number
+}
+
+/** A pinned source and whether its file still matches. */
+export interface DriftResult {
+  readonly page: string
+  readonly resource: string
+  readonly state: 'ok' | 'moved' | 'gone'
+  readonly pinned: string
+  readonly current?: string
+}
+
+// ─────────────────────────────────────────────────────────────── files
+
+/**
+ * Bundle-relative path with a leading slash and forward slashes.
+ * @param root - the bundle root.
+ * @param path - an absolute path inside it.
+ * @returns the path, e.g. `/concepts/foo.md`.
+ */
+export function rel(root: string, path: string): string {
+  return `/${relative(root, path).split(sep).join('/')}`
+}
+
+/**
+ * Every file of the bundle (SPEC §3.2): hidden paths are not part of it, and
+ * neither are the tool folders and project files at its top level.
+ * @param root - the bundle root.
+ * @returns absolute paths, sorted.
+ */
+export function bundleFiles(root: string): string[] {
+  const out: string[] = []
+  const walk = (dir: string, top: boolean): void => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      if (top && entry.isDirectory() && ROOT_TOOL_DIRS.has(entry.name)) continue
+      if (top && entry.isFile() && ROOT_PROJECT_FILES.has(entry.name)) continue
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path, false)
+      else if (entry.isFile()) out.push(path)
+    }
+  }
+  walk(root, true)
+  return out.sort()
+}
+
+/**
+ * The markdown files of the bundle, reserved ones included.
+ * @param root - the bundle root.
+ * @returns absolute paths.
+ */
+export function markdownFiles(root: string): string[] {
+  return bundleFiles(root).filter(path => path.endsWith('.md'))
+}
+
+/**
+ * The concept candidates: markdown files that are not reserved.
+ * @param root - the bundle root.
+ * @returns absolute paths.
+ */
+export function conceptFiles(root: string): string[] {
+  return markdownFiles(root).filter(path => !RESERVED.has(path.split(sep).at(-1) ?? ''))
+}
+
+/**
+ * Files under `sources/` kept as-is (workbooks, PDFs, decks, images …):
+ * everything there but the `.md` captures.
+ * @param root - the bundle root.
+ * @returns absolute paths.
+ */
+export function sourceFiles(root: string): string[] {
+  const base = join(root, 'sources')
+  return bundleFiles(root).filter(path => path.startsWith(`${base}${sep}`) && !path.endsWith('.md') && !SOURCE_FILE_IGNORE.has((path.split(sep).at(-1) ?? '').toLowerCase()))
+}
+
+/**
+ * Read a file as UTF-8, or undefined.
+ * @param path - the file.
+ * @returns its text.
+ */
+function read(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Write a file with `\n` line endings, as the toolchain always has.
+ * @param path - the file.
+ * @param content - its text.
+ */
+function write(path: string, content: string): void {
+  writeFileSync(path, content, 'utf8')
+}
+
+/**
+ * Resolve a link target or path field value (SPEC §6): a value with a scheme
+ * is external, `/x` resolves from the bundle root, anything else from the
+ * directory of its file.
+ * @param target - the value.
+ * @param from - the file that holds it.
+ * @param root - the bundle root.
+ * @returns the absolute path, or undefined when external or empty.
+ */
+export function resolveTarget(target: string, from: string, root: string): string | undefined {
+  const raw = target.split('#')[0]?.trim() ?? ''
+  if (raw === '' || SCHEME_RE.test(raw) || raw.startsWith('//')) return undefined
+  let path = raw
+  try {
+    path = decodeURI(raw)
+  } catch { /* keep it as written */ }
+  return path.startsWith('/') ? resolve(root, `.${path}`) : resolve(dirname(from), path)
+}
+
+/**
+ * Whether a path lies inside a folder.
+ * @param path - absolute path.
+ * @param dir - absolute folder.
+ * @returns true when inside (or equal).
+ */
+function inside(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(`${dir}${sep}`)
+}
+
+/**
+ * Remove fenced blocks and inline code, so example links are not linted.
+ * @param body - markdown.
+ * @returns the prose.
+ */
+function stripCode(body: string): string {
+  return body.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '')
+}
+
+/**
+ * Offset ranges of fenced blocks and inline code, where nothing is rewritten.
+ * @param body - markdown.
+ * @returns [start, end) pairs.
+ */
+function codeSpans(body: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  for (const match of body.matchAll(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm)) spans.push([match.index, match.index + match[0].length])
+  for (const match of body.matchAll(/`[^`\n]*`/g)) {
+    if (!spans.some(([start, end]) => start <= match.index && match.index < end)) spans.push([match.index, match.index + match[0].length])
+  }
+  return spans
+}
+
+/**
+ * Whether an offset is inside code.
+ * @param spans - from {@link codeSpans}.
+ * @param at - the offset.
+ * @returns true inside code.
+ */
+function inCode(spans: ReadonlyArray<[number, number]>, at: number): boolean {
+  return spans.some(([start, end]) => start <= at && at < end)
+}
+
+/**
+ * The tag taxonomy SCHEMA.md declares (`# Tag taxonomy` bullets with a backticked tag).
+ * @param root - the bundle root.
+ * @returns the tags, or undefined when SCHEMA.md or the section is absent.
+ */
+function taxonomy(root: string): Set<string> | undefined {
+  const schema = read(join(root, 'SCHEMA.md'))
+  const section = schema === undefined ? undefined : /^#+\s*Tag taxonomy\s*$([\s\S]*?)(?=^#\s|$(?![\s\S]))/m.exec(schema)?.[1]
+  if (section === undefined) return undefined
+  return new Set([...section.matchAll(TAG_DEF_RE)].map(match => match[1] ?? ''))
+}
+
+/**
+ * SCHEMA.md's type registry: type → top-level folder (`''` = bundle root).
+ * @param root - the bundle root.
+ * @returns the registry, or undefined when SCHEMA.md or the section is absent.
+ */
+function typeRegistry(root: string): Map<string, string> | undefined {
+  const schema = read(join(root, 'SCHEMA.md'))
+  const section = schema === undefined ? undefined : /^#+\s*Type registry\s*$([\s\S]*?)(?=^#\s|$(?![\s\S]))/m.exec(schema)?.[1]
+  if (section === undefined) return undefined
+  const registry = new Map<string, string>()
+  for (const match of section.matchAll(TYPE_ROW_RE)) {
+    const where = (match[2] ?? '').trim().replace(/^`|`$/g, '').trim().replace(/\/$/, '')
+    registry.set(match[1] ?? '', where === 'root' ? '' : where)
+  }
+  return registry.size === 0 ? undefined : registry
+}
+
+/**
+ * The git blob sha of a file (the working tree, so an uncommitted edit counts).
+ * @param path - the file.
+ * @returns the sha, or undefined when git cannot hash it.
+ */
+export function gitBlob(path: string): string | undefined {
+  try {
+    return execFileSync('git', ['hash-object', path], { cwd: dirname(path), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 }).trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** A page as the toolchain reads it. */
+interface Page {
+  readonly path: string
+  readonly rel: string
+  readonly source: string
+  readonly meta: Readonly<Record<string, FrontValue>>
+  readonly hasFrontmatter: boolean
+  readonly body: string
+}
+
+/**
+ * Read a page.
+ * @param root - the bundle root.
+ * @param path - the file.
+ * @returns the page.
+ */
+function load(root: string, path: string): Page {
+  const source = read(path) ?? ''
+  const page = parsePage(source)
+  return { path, rel: rel(root, path), source, meta: page.meta, hasFrontmatter: page.hasFrontmatter, body: page.body }
+}
+
+/**
+ * Map lower-cased file stems and titles to pages, for `[[slug]]` shorthand.
+ * @param pages - the pages.
+ * @returns key → pages.
+ */
+function resolver(pages: readonly Page[]): Map<string, Page[]> {
+  const byKey = new Map<string, Page[]>()
+  for (const page of pages) {
+    const keys = new Set([(page.path.split(sep).at(-1) ?? '').replace(/\.md$/, '').toLowerCase()])
+    const title = text(page.meta, 'title')?.trim().toLowerCase()
+    if (title !== undefined && title !== '') keys.add(title)
+    for (const key of keys) byKey.set(key, [...byKey.get(key) ?? [], page])
+  }
+  return byKey
+}
+
+/**
+ * Resolve a `[[target]]`: an explicit path, or a unique stem or title.
+ * @param target - the text inside the brackets.
+ * @param byKey - from {@link resolver}.
+ * @param root - the bundle root.
+ * @returns the target file, or why there is none.
+ */
+function resolveWikilink(target: string, byKey: ReadonlyMap<string, Page[]>, root: string): { path: string } | { missing: true } | { ambiguous: true } {
+  const wanted = target.trim()
+  if (wanted.includes('/') || wanted.toLowerCase().endsWith('.md')) {
+    const path = resolve(root, `.${wanted.startsWith('/') ? '' : '/'}${wanted}`)
+    return existsSync(path) ? { path } : { missing: true }
+  }
+  const hits = byKey.get(wanted.toLowerCase()) ?? []
+  if (hits.length === 1 && hits[0] !== undefined) return { path: hits[0].path }
+  return hits.length > 1 ? { ambiguous: true } : { missing: true }
+}
+
+/**
+ * A link from one file to another, relative to the first one's folder (SPEC §6 rule 3).
+ * @param from - the linking file.
+ * @param to - the target.
+ * @returns e.g. `../concepts/foo.md`, percent-encoded where needed.
+ */
+function relativeLink(from: string, to: string): string {
+  return encodeURI(posix.relative(dirname(from).split(sep).join('/'), to.split(sep).join('/')))
+}
+
+/**
+ * Human size of a byte count.
+ * @param bytes - the size.
+ * @returns e.g. `1.2 MB`.
+ */
+function humanSize(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return unit === 0 ? `${String(value)} B` : `${value.toFixed(1)} ${units[unit] ?? ''}`
+}
+
+// ─────────────────────────────────────────────────────────────── drift
+
+/**
+ * Compare each pinned source entry's `blob:` with the file's current sha.
+ * @param root - the bundle root.
+ * @param pages - the concept files; default all.
+ * @returns the results, or undefined when git is unavailable.
+ */
+export function drift(root: string, pages: readonly string[] = conceptFiles(root)): DriftResult[] | undefined {
+  const results: DriftResult[] = []
+  let gitChecked = false
+  for (const path of pages) {
+    const source = read(path)
+    if (source === undefined) continue
+    for (const entry of sourceEntries(source)) {
+      if (entry.blob === undefined || entry.blob === '') continue
+      const target = resolveTarget(entry.resource, path, root)
+      if (target === undefined) continue
+      if (!gitChecked) {
+        if (gitBlob(path) === undefined) return undefined
+        gitChecked = true
+      }
+      if (!existsSync(target)) {
+        results.push({ page: rel(root, path), resource: entry.resource, state: 'gone', pinned: entry.blob })
+        continue
+      }
+      const current = gitBlob(target)
+      if (current === undefined) continue
+      results.push({ page: rel(root, path), resource: entry.resource, state: current.startsWith(entry.blob) ? 'ok' : 'moved', pinned: entry.blob, current })
+    }
+  }
+  return results
+}
+
+// ──────────────────────────────────────────────────────────────── lint
+
+/**
+ * Check a bundle against its own conventions and the spec rules it must keep.
+ * @param root - the bundle root.
+ * @param options - `now` for staleness (ms); default the current time.
+ * @returns the findings.
+ */
+export function lint(root: string, options: { readonly now?: number } = {}): LintReport {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const infos: string[] = []
+  const now = options.now ?? Date.now()
+  const tagsKnown = taxonomy(root)
+  const typesKnown = typeRegistry(root)
+  const files = conceptFiles(root)
+  const pages = files.map(path => load(root, path))
+  const concepts = pages.filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '').trim() !== '')
+  const byKey = resolver(concepts)
+  const known = new Set(files)
+
+  // Inbound links from every markdown file, reserved ones included.
+  const inbound = new Map<string, Set<string>>()
+  const cited = new Set<string>()
+  for (const path of markdownFiles(root)) {
+    const reserved = RESERVED.has(path.split(sep).at(-1) ?? '')
+    const body = reserved ? read(path) ?? '' : parsePage(read(path) ?? '').body
+    for (const match of stripCode(body).matchAll(LINK_RE)) {
+      const target = resolveTarget(match[1] ?? '', path, root)
+      if (target === undefined) continue
+      inbound.set(target, new Set([...inbound.get(target) ?? [], path]))
+      // index.md lists every source file, so it does not count as citing one.
+      if (!reserved) cited.add(target)
+    }
+  }
+  for (const page of concepts) {
+    for (const entry of sourceEntries(page.source)) {
+      const target = resolveTarget(entry.resource, page.path, root)
+      if (target === undefined) continue
+      inbound.set(target, new Set([...inbound.get(target) ?? [], page.path]))
+      cited.add(target)
+    }
+    const superseded = text(page.meta, 'superseded_by')
+    const replacement = superseded === undefined ? undefined : resolveTarget(superseded, page.path, root)
+    if (replacement !== undefined) inbound.set(replacement, new Set([...inbound.get(replacement) ?? [], page.path]))
+  }
+
+  for (const page of pages) {
+    const r = page.rel
+    const top = relative(root, page.path).split(sep)
+    const archived = top[0] === 'archive'
+    const isSource = top[0] === 'sources'
+    if (!page.hasFrontmatter) {
+      // SPEC §3.2: not a concept, so consumers skip it.
+      warnings.push(`${r}: not a concept (no frontmatter), so OKF readers skip it`)
+      continue
+    }
+    const type = (text(page.meta, 'type') ?? '').trim()
+    if (type === '') {
+      warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
+      continue
+    }
+    if (typesKnown !== undefined) {
+      const home = typesKnown.get(type)
+      if (home === undefined) warnings.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; add it there before first use`)
+      else if (!archived && (top.length > 1 ? top[0] : '') !== home) errors.push(`${r}: type '${type}' belongs in ${home === '' ? 'the bundle root' : `/${home}/`} per SCHEMA.md's type registry`)
+    }
+    const status = (text(page.meta, 'status') ?? '').trim()
+    if (status !== '' && !OKF_STATUSES.has(status)) {
+      errors.push(`${r}: status '${status}' is not an OKF value (draft | stable | deprecated); flag a page for review with the '${REVIEW_TAG}' tag instead`)
+    }
+    if ('lifecycle' in page.meta) {
+      const life = (text(page.meta, 'lifecycle') ?? '').trim()
+      const implied = LEGACY_LIFECYCLE_STATUS[life]
+      if (implied !== undefined && status !== '' && implied !== status) errors.push(`${r}: legacy lifecycle '${life}' implies status '${implied}', found '${status}'`)
+      warnings.push(`${r}: legacy 'lifecycle' key; run 'okf.js migrate' to fold it into status (+ tag ${REVIEW_TAG})`)
+    }
+    if (relative(root, page.path) === 'SCHEMA.md') continue
+    if (isSource) {
+      if (text(page.meta, 'source_url') === undefined && text(page.meta, 'resource') === undefined) warnings.push(`${r}: source capture without 'source_url' or 'resource'`)
+      continue
+    }
+    for (const field of ['title', 'description', 'updated']) {
+      if (text(page.meta, field) === undefined) warnings.push(`${r}: missing '${field}'`)
+    }
+    if (text(page.meta, 'review_after') !== undefined) warnings.push(`${r}: legacy 'review_after'; OKF names this field 'stale_after'`)
+    const superseded = text(page.meta, 'superseded_by')
+    if (status === 'deprecated' && !archived && superseded === undefined && !/^##\s*Deprecation\s*$/m.test(page.body)) {
+      errors.push(`${r}: deprecated without superseded_by or a '## Deprecation' section`)
+    }
+    if (superseded !== undefined && status !== 'deprecated') warnings.push(`${r}: superseded_by means something only with status: deprecated`)
+    if (archived && status !== '' && status !== 'deprecated') warnings.push(`${r}: under /archive/ but status is '${status}'; archived pages are 'deprecated'`)
+    const tags = list(page.meta, 'tags')
+    const fresh = freshness(text(page.meta, 'stale_after'), now)
+    if (fresh === 'malformed') warnings.push(`${r}: stale_after '${text(page.meta, 'stale_after') ?? ''}' does not parse, so readers treat the page as stale`)
+    else if (fresh === 'stale' && (status === '' || status === 'stable') && !tags.includes(REVIEW_TAG)) {
+      warnings.push(`${r}: review overdue since ${text(page.meta, 'stale_after') ?? ''}; re-verify it, or tag it ${REVIEW_TAG} if that cannot be done now`)
+    }
+
+    // sources: a resource each, unique ids, files that exist
+    const entries = sourceEntries(page.source)
+    const sourcesLines = splitPage(page.source) === undefined ? undefined : keyLines(splitPage(page.source)?.block ?? [], 'sources')
+    const declared = sourcesLines === undefined ? 0 : sourcesLines.slice(1).filter(line => /^\s*-/.test(line)).length || (/\[.+\]/.test(sourcesLines[0] ?? '') ? entries.length : 0)
+    if (declared > entries.length) errors.push(`${r}: ${String(declared - entries.length)} source entr${declared - entries.length === 1 ? 'y has' : 'ies have'} no 'resource'`)
+    const ids = new Set<string>()
+    for (const entry of entries) {
+      const target = resolveTarget(entry.resource, page.path, root)
+      if (target !== undefined && entry.blob === undefined && !existsSync(target) && !/\s/.test(entry.resource)) warnings.push(`${r}: source file ${entry.resource} does not exist`)
+      if (entry.id !== undefined) {
+        if (ids.has(entry.id)) errors.push(`${r}: duplicate source id '${entry.id}'`)
+        ids.add(entry.id)
+      }
+    }
+    // Per-claim attribution is a footnote whose label is a source id (SPEC §5.1).
+    const prose = stripCode(page.body)
+    for (const label of new Set([...prose.matchAll(FOOTNOTE_REF_RE)].map(match => match[1] ?? ''))) {
+      if (!ids.has(label) && !/^\d+$/.test(label)) warnings.push(`${r}: footnote [^${label}] has no sources entry with that id`)
+    }
+    const bare = [...ids].filter(id => new RegExp(`(?<![!^\\]])\\[${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\](?![(:[])`).test(prose))
+    if (bare.length > 0) infos.push(`${r}: cites ${bare.map(id => `[${id}]`).join(', ')} inline; OKF v0.3 cites with footnotes ([^id]), which 'okf.js migrate' converts`)
+    if (/^#+\s*Citations\s*$/m.test(page.body)) warnings.push(`${r}: '# Citations' section; cite with [^source-id] footnotes and the 'sources' frontmatter instead`)
+
+    if (tagsKnown !== undefined) {
+      for (const tag of tags) if (!tagsKnown.has(tag)) warnings.push(`${r}: tag '${tag}' is not in SCHEMA.md's tag taxonomy`)
+    }
+
+    // links
+    let outbound = 0
+    for (const match of prose.matchAll(LINK_RE)) {
+      const target = resolveTarget(match[1] ?? '', page.path, root)
+      if (target === undefined) continue
+      if (!inside(target, root)) continue
+      outbound += 1
+      if (target.endsWith('.md') && !known.has(target) && !RESERVED.has(target.split(sep).at(-1) ?? '') && !existsSync(target)) infos.push(`${r}: link to a not-yet-written page (${match[1] ?? ''})`)
+    }
+    if ((status === 'stable' || status === '') && !archived && outbound < 2) warnings.push(`${r}: only ${String(outbound)} outbound bundle link(s); link at least 2 related pages`)
+
+    for (const match of prose.matchAll(WIKILINK_RE)) {
+      const found = resolveWikilink(match[1] ?? '', byKey, root)
+      if ('ambiguous' in found) warnings.push(`${r}: ambiguous wiki-link [[${match[1] ?? ''}]] matches several pages; use [[/path.md|text]]`)
+      else if ('missing' in found) infos.push(`${r}: unresolved wiki-link [[${match[1] ?? ''}]] (target not yet written)`)
+      else warnings.push(`${r}: unexpanded wiki-link [[${match[1] ?? ''}]]; run 'okf.js links' (OKF readers do not follow [[…]])`)
+    }
+
+    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no inbound links and not in index.md (run 'okf.js index')`)
+  }
+
+  // Source files kept as-is: cited, dated, and small enough for git.
+  for (const path of sourceFiles(root)) {
+    const r = rel(root, path)
+    const size = statSync(path).size
+    if (size > SOURCE_FILE_MAX_BYTES) errors.push(`${r}: ${humanSize(size)}, over the 100 MB a git host accepts; keep it at its own home and cite its URL instead`)
+    else if (size > SOURCE_FILE_WARN_BYTES) warnings.push(`${r}: ${humanSize(size)}, large for git; prefer citing the file's own URL`)
+    if (!cited.has(path)) warnings.push(`${r}: source file no page cites; add it to a page's sources, or remove it`)
+    if (!/^\d{4}-\d{2}-\d{2}-/.test(path.split(sep).at(-1) ?? '')) infos.push(`${r}: source file name lacks the YYYY-MM-DD- prefix`)
+  }
+
+  for (const result of drift(root, concepts.map(page => page.path)) ?? []) {
+    if (result.state === 'moved') warnings.push(`${result.page}: pinned source ${result.resource} changed since ${result.pinned}; run 'okf.js drift' and re-verify`)
+    else if (result.state === 'gone') warnings.push(`${result.page}: pinned source ${result.resource} no longer exists`)
+  }
+
+  // Reserved files (SPEC §8, §9).
+  for (const path of markdownFiles(root)) {
+    const name = path.split(sep).at(-1) ?? ''
+    if (name === 'index.md' && dirname(path) !== resolve(root) && parsePage(read(path) ?? '').hasFrontmatter) errors.push(`${rel(root, path)}: an index.md below the bundle root has no frontmatter (OKF §8)`)
+    if (name === 'log.md') {
+      const source = read(path) ?? ''
+      if (parsePage(source).hasFrontmatter) errors.push(`${rel(root, path)}: log.md has no frontmatter (OKF §9)`)
+      const dates = [...source.matchAll(/^##\s+(.+?)\s*$/gm)].map(match => match[1] ?? '')
+      for (const heading of dates) if (!/^\d{4}-\d{2}-\d{2}$/.test(heading)) errors.push(`${rel(root, path)}: log heading '## ${heading}' is not YYYY-MM-DD (OKF §9)`)
+      const sorted = [...dates].sort().reverse()
+      if (dates.join() !== sorted.join()) warnings.push(`${rel(root, path)}: log.md puts the newest date first`)
+    }
+  }
+  const index = read(join(root, 'index.md'))
+  if (index === undefined) warnings.push('/index.md: missing; run \'okf.js index\'')
+  else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
+
+  return { errors, warnings, infos, concepts: concepts.length }
+}
+
+// ─────────────────────────────────────────────────────────────── index
+
+/**
+ * Regenerate the root `index.md` from the tree and the frontmatter. Its
+ * frontmatter is kept (SPEC §8.1), with `okf_version` set to the current
+ * version; `title` and `description` are filled in only when given and absent.
+ * @param root - the bundle root.
+ * @param meta - bundle metadata to add when the index has none.
+ * @returns how many entries the index lists.
+ */
+export function writeIndex(root: string, meta: { readonly title?: string, readonly description?: string } = {}): number {
+  const sections = new Map<string, string[]>()
+  const add = (section: string, line: string): void => { sections.set(section, [...sections.get(section) ?? [], line]) }
+  const pages = conceptFiles(root).map(path => load(root, path)).filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '') !== '')
+  for (const page of pages) {
+    const parts = relative(root, page.path).split(sep)
+    const section = parts.length > 1 ? parts[0] ?? '_root' : '_root'
+    const title = (text(page.meta, 'title') ?? parts.at(-1)?.replace(/\.md$/, '') ?? '').replace(/[[\]]/g, '')
+    const description = (text(page.meta, 'description') ?? '').trim()
+    const status = (text(page.meta, 'status') ?? '').trim()
+    const badge = section === 'archive' ? ' *(archived)*' : status === 'deprecated' ? ' *(deprecated)*' : (status === 'stable' || status === '') && list(page.meta, 'tags').includes(REVIEW_TAG) ? ' *(needs review)*' : status === 'draft' ? ' *(draft)*' : ''
+    add(section, `* [${title}](${encodeURI(parts.join('/'))}) - ${description}${badge}`)
+  }
+  // Source files kept as-is, titled by the first page that cites them.
+  const titles = new Map<string, string>()
+  for (const page of pages) {
+    for (const entry of sourceEntries(page.source)) {
+      const target = resolveTarget(entry.resource, page.path, root)
+      if (target !== undefined && entry.title !== undefined && !titles.has(target)) titles.set(target, entry.title)
+    }
+  }
+  for (const path of sourceFiles(root)) {
+    const name = path.split(sep).at(-1) ?? ''
+    const kind = name.includes('.') ? (name.split('.').at(-1) ?? '').toUpperCase() : 'binary'
+    add('sources', `* [${titles.get(path) ?? name}](${encodeURI(relative(root, path).split(sep).join('/'))}) - ${kind} file, ${humanSize(statSync(path).size)}, kept as-is`)
+  }
+  const indexPath = join(root, 'index.md')
+  const existing = splitPage(read(indexPath) ?? '')
+  const block = existing?.block ?? []
+  const values: Record<string, string[]> = { okf_version: [`okf_version: "${OKF_VERSION}"`] }
+  if (meta.title !== undefined && keyLines(block, 'title') === undefined) values.title = [`title: ${JSON.stringify(meta.title)}`]
+  if (meta.description !== undefined && keyLines(block, 'description') === undefined) values.description = [`description: ${JSON.stringify(meta.description)}`]
+  const front = setKeys(block, values)
+  const lines = ['# Bundle Index', '']
+  let total = 0
+  for (const entries of sections.values()) total += entries.length
+  lines.push(...(sections.get('_root') ?? []).sort())
+  sections.delete('_root')
+  const order = [...SECTION_ORDER, ...[...sections.keys()].filter(key => !SECTION_ORDER.includes(key)).sort()]
+  for (const section of order) {
+    const entries = sections.get(section)
+    if (entries === undefined) continue
+    lines.push('', `# ${section.charAt(0).toUpperCase()}${section.slice(1)}`, '', ...entries.sort())
+  }
+  write(indexPath, joinPage({ block: front, body: `\n${lines.join('\n')}\n`, eol: '\n' }))
+  return total
+}
+
+// ─────────────────────────────────────────────────────────────── links
+
+/**
+ * Expand `[[slug]]` / `[[slug|text]]` into file-relative markdown links, in
+ * place. Ambiguous and not-yet-written targets stay as written.
+ * @param root - the bundle root.
+ * @returns how many links were expanded, in how many files, and what was left.
+ */
+export function expandLinks(root: string): { expanded: number, files: number, ambiguous: number, missing: number } {
+  const pages = conceptFiles(root).map(path => load(root, path))
+  const byKey = resolver(pages.filter(page => page.hasFrontmatter))
+  const titleOf = new Map(pages.map(page => [page.path, (text(page.meta, 'title') ?? (page.path.split(sep).at(-1) ?? '').replace(/\.md$/, '')).trim()]))
+  let expanded = 0
+  let files = 0
+  let ambiguous = 0
+  let missing = 0
+  for (const page of pages) {
+    const spans = codeSpans(page.source)
+    let count = 0
+    const next = page.source.replace(WIKILINK_RE, (whole: string, target: string, label: string | undefined, offset: number) => {
+      if (inCode(spans, offset)) return whole
+      const found = resolveWikilink(target, byKey, root)
+      if ('ambiguous' in found) {
+        ambiguous += 1
+        return whole
+      }
+      if ('missing' in found) {
+        missing += 1
+        return whole
+      }
+      count += 1
+      return `[${(label ?? titleOf.get(found.path) ?? target).trim()}](${relativeLink(page.path, found.path)})`
+    })
+    if (count > 0) {
+      write(page.path, next)
+      files += 1
+      expanded += count
+    }
+  }
+  return { expanded, files, ambiguous, missing }
+}
+
+// ───────────────────────────────────────────────────────────────── log
+
+/**
+ * Today as `YYYY-MM-DD`, local time.
+ * @returns the date.
+ */
+export function localDate(): string {
+  const now = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+/**
+ * Add an entry to `log.md` under today's heading, newest date first.
+ * @param root - the bundle root.
+ * @param message - the entry, e.g. `**Update**: [Refunds](concepts/refunds.md) — new policy`.
+ * @param date - the heading date; default today.
+ * @returns how many entries the log holds.
+ */
+export function appendLog(root: string, message: string, date: string = localDate()): number {
+  const path = join(root, 'log.md')
+  const source = read(path) ?? '# Bundle Update Log\n'
+  const entry = `* ${message.trim()}`
+  const heading = `## ${date}`
+  const lines = source.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')
+  const at = lines.findIndex(line => line.trim() === heading)
+  if (at >= 0) {
+    lines.splice(at + 1, 0, entry)
+  } else {
+    const h1 = lines.findIndex(line => line.startsWith('# '))
+    const firstDate = lines.findIndex(line => line.startsWith('## '))
+    const insert = firstDate >= 0 ? firstDate : h1 + 1
+    lines.splice(insert, 0, ...(insert > 0 && lines[insert - 1]?.trim() !== '' ? [''] : []), heading, entry, ...(firstDate >= 0 ? [''] : []))
+  }
+  const out = `${lines.join('\n')}\n`
+  write(path, out)
+  return out.split('\n').filter(line => /^[*-]\s/.test(line)).length
+}
+
+// ───────────────────────────────────────────────────────────── migrate
+
+/**
+ * Fold a legacy `lifecycle` key into `status` (+ the review tag).
+ * @param block - the frontmatter lines.
+ * @returns the new lines and what changed.
+ */
+function foldLifecycle(block: readonly string[]): { block: string[], notes: string[] } {
+  const own = keyLines(block, 'lifecycle')
+  if (own === undefined) return { block: [...block], notes: [] }
+  const life = (own[0] ?? '').replace(/^lifecycle\s*:/, '').replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2')
+  const notes = [`lifecycle ${life || '(empty)'} dropped`]
+  let next = dropKeys(block, ['lifecycle'])
+  const want = LEGACY_LIFECYCLE_STATUS[life]
+  const status = (keyLines(next, 'status')?.[0] ?? '').replace(/^status\s*:/, '').replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2')
+  if (want !== undefined && status !== want) {
+    next = setKeys(next, { status: [`status: ${want}`] })
+    notes.push(status === '' ? `status: ${want} added` : `status ${status} -> ${want}`)
+  }
+  if (life === 'needs_review') {
+    const tags = tagLines(next)
+    if (!tags.includes(REVIEW_TAG)) next = setKeys(next, { tags: [`tags: [${[...tags, REVIEW_TAG].join(', ')}]`] })
+    notes.push(`tag ${REVIEW_TAG}`)
+  }
+  return { block: next, notes }
+}
+
+/**
+ * The tags of a frontmatter block, a scalar read as one tag.
+ * @param block - the frontmatter lines.
+ * @returns the tags.
+ */
+function tagLines(block: readonly string[]): string[] {
+  const own = keyLines(block, 'tags')
+  if (own === undefined) return []
+  const head = (own[0] ?? '').replace(/^tags\s*:/, '').replace(/\s+#.*$/, '').trim()
+  const unquote = (value: string): string => value.trim().replace(/^(['"])(.*)\1$/, '$2')
+  if (head.startsWith('[')) return head.replace(/^\[|\]$/g, '').split(',').map(unquote).filter(Boolean)
+  if (head !== '') return [unquote(head)]
+  return own.slice(1).flatMap(line => /^\s*-\s*(.+)$/.exec(line)?.[1] ?? []).map(unquote).filter(Boolean)
+}
+
+/**
+ * Migrate one page's text to OKF v0.3. Edits the frontmatter as text, so
+ * every other key, comment and the key order survive.
+ * @param source - the page.
+ * @param path - its absolute path.
+ * @param root - the bundle root.
+ * @returns the new text and what changed (empty when nothing did).
+ */
+export function migratePage(source: string, path: string, root: string): { text: string, notes: string[] } {
+  const page = splitPage(source)
+  if (page === undefined) return { text: source, notes: [] }
+  const folded = foldLifecycle(page.block)
+  let block = folded.block
+  const notes = [...folded.notes]
+
+  // A scalar `tags` value: a comma-separated string becomes a list (SPEC §11.2 reads it as one tag).
+  const tagHead = (keyLines(block, 'tags')?.[0] ?? '').replace(/^tags\s*:/, '').replace(/\s+#.*$/, '').trim()
+  if (tagHead !== '' && !tagHead.startsWith('[')) {
+    const items = tagHead.replace(/^(['"])(.*)\1$/, '$2').split(',').map(item => item.trim()).filter(Boolean)
+    block = setKeys(block, { tags: [`tags: [${items.join(', ')}]`] })
+    notes.push('tags written as a list')
+  }
+
+  // Path fields written from the bundle root without a leading `/` (v0.2 examples) now
+  // resolve from the file's folder (SPEC §6.2): add the `/` where only the root form resolves.
+  block = block.map((line) => {
+    const match = /^(\s*(?:-\s+)?(?:resource|superseded_by|computation)\s*:\s*)(['"]?)([^'"#\s][^'"#]*?)\2(\s*(?:#.*)?)$/.exec(line)
+    if (match === null) return line
+    const value = match[3] ?? ''
+    if (value.startsWith('/') || value.startsWith('.') || SCHEME_RE.test(value) || /\s/.test(value)) return line
+    const local = resolveTarget(value, path, root)
+    const fromRoot = resolveTarget(`/${value}`, path, root)
+    if (local === undefined || fromRoot === undefined || existsSync(local) || !existsSync(fromRoot)) return line
+    notes.push(`${value} -> /${value}`)
+    return `${match[1] ?? ''}${match[2] ?? ''}/${value}${match[2] ?? ''}${match[4] ?? ''}`
+  })
+
+  // Inline citations `[id]` of a source id become footnotes `[^id]` (SPEC §5.1).
+  let body = page.body
+  const entries = sourceEntries(joinPage({ ...page, block }))
+  const spans = codeSpans(body)
+  const converted = new Set<string>()
+  for (const entry of entries) {
+    if (entry.id === undefined) continue
+    const id = entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    body = body.replace(new RegExp(`(?<![!^\\]\\w])\\[${id}\\](?![(:[])`, 'g'), (whole: string, offset: number) => {
+      if (inCode(spans, offset)) return whole
+      converted.add(entry.id ?? '')
+      return `[^${entry.id ?? ''}]`
+    })
+  }
+  if (converted.size > 0) {
+    const missing = entries.filter(entry => entry.id !== undefined && converted.has(entry.id) && !new RegExp(`^\\[\\^${entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]:`, 'm').test(body))
+    if (missing.length > 0) body = `${body.replace(/\s*$/, '')}\n\n${missing.map(entry => `[^${entry.id ?? ''}]: ${entry.title ?? entry.resource}`).join('\n')}\n`
+    notes.push(`citations as footnotes: ${[...converted].join(', ')}`)
+  }
+  if (notes.length === 0) return { text: source, notes }
+  return { text: joinPage({ ...page, block, body }), notes }
+}
+
+/**
+ * Migrate a bundle to OKF v0.3: every page (captures under `sources/` are
+ * immutable and left alone), `log.md` files without frontmatter, and the root
+ * `index.md` declaring `okf_version: "0.3"`.
+ * @param root - the bundle root.
+ * @param options - `dryRun` lists the changes without writing.
+ * @returns the changed files and what changed in each.
+ */
+export function migrateBundle(root: string, options: { readonly dryRun?: boolean } = {}): Array<{ path: string, notes: string[] }> {
+  const changed: Array<{ path: string, notes: string[] }> = []
+  for (const path of conceptFiles(root)) {
+    if (inside(path, join(root, 'sources'))) continue
+    const source = read(path)
+    if (source === undefined) continue
+    const out = migratePage(source, path, root)
+    if (out.notes.length === 0) continue
+    changed.push({ path: rel(root, path), notes: out.notes })
+    if (options.dryRun !== true) write(path, out.text)
+  }
+  for (const path of markdownFiles(root).filter(file => file.endsWith(`${sep}log.md`))) {
+    const source = read(path) ?? ''
+    const page = splitPage(source)
+    if (page === undefined) continue
+    changed.push({ path: rel(root, path), notes: ['frontmatter removed (OKF §9)'] })
+    if (options.dryRun !== true) write(path, page.body.replace(/^\s+/, ''))
+  }
+  const index = read(join(root, 'index.md'))
+  if (index === undefined || text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) {
+    changed.push({ path: '/index.md', notes: [`okf_version "${OKF_VERSION}"`] })
+    if (options.dryRun !== true) writeIndex(root)
+  }
+  return changed
+}
+
+// ──────────────────────────────────────────────────────────────── init
+
+/**
+ * The starter SCHEMA.md: the bundle's own conventions, layered on the OKF
+ * v0.3 spec and the official okf-generate skill.
+ * @param name - the knowledge base's display name.
+ * @param date - today.
+ * @returns the text.
+ */
+export function schemaSeed(name: string, date: string): string {
+  return `---
+type: Schema
+title: ${JSON.stringify(`${name} — Schema & Conventions`)}
+description: Conventions for this OKF bundle — page types, tags and team rules, layered on the OKF v0.3 spec.
+status: stable
+updated: ${date}
+---
+
+# ${name} — Schema & Conventions
+
+Pages follow [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+as the official \`okf-generate\` skill writes them. This file adds what is
+particular to this bundle: its domain, page types, tags and team rules.
+
+# Domain
+
+*(one paragraph: what this knowledge base covers, for whom, and which sources it draws on)*
+
+# Type registry
+
+| type | lives in | meaning |
+|------|----------|---------|
+| \`Concept\` | \`concepts/\` | An idea, definition, method, or explanation |
+| \`Entity\` | \`entities/\` | A concrete nameable thing (person, org, system, dataset, tool) |
+| \`Comparison\` | \`comparisons/\` | Structured X-vs-Y |
+| \`Query\` | \`queries/\` | A filed answer to a real question |
+| \`Source\` | \`sources/\` | Immutable raw capture |
+| \`Schema\` | root | This file only |
+
+Add a type here before its first use. \`okf.js lint\` warns about an unlisted
+type and fails a listed one outside its folder (\`archive/\` is exempt).
+
+# Team rules
+
+- **Drafts first.** A page an agent writes or changes is \`status: draft\`,
+  with \`generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }\`.
+- **Reviews are people.** A \`verified\` entry by \`human:<id>\` is written by
+  the Team Wiki page's *Mark reviewed*, or by an agent only when that person
+  confirmed the content and gave their id. A review counts only while it is
+  not older than \`generated.at\`.
+- **Review cycle.** A reviewed page carries \`stale_after\` (Mark reviewed sets
+  it); a stable page to re-check sooner carries the \`needs-review\` tag.
+- **Retire, don't delete.** Set \`status: deprecated\` with \`superseded_by\`, or
+  explain why in a \`## Deprecation\` section. Archived pages are deprecated
+  pages under \`archive/\`.
+- **Sources stay as they came.** Captures and files handed over go under
+  \`sources/\` with a \`YYYY-MM-DD-\` prefix and are never edited afterwards.
+  A workbook, PDF or deck is kept as-is (not converted to Markdown); a file
+  over 50 MB stays at its own home and is cited by URL.
+- **Cite each claim** with a footnote whose label is a \`sources[].id\`
+  (\`…excludes tax.[^refund-policy]\`). Pin a repository file a page rests on
+  with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
+- **Link** related pages with ordinary relative Markdown links; a stable page
+  links at least two.
+- **Log every change**: \`node scripts/okf.js log "**Update**: [Page](concepts/page.md) — why"\`.
+  Then run \`links\`, \`index\` and \`lint\` and fix what lint reports.
+
+# Tag taxonomy
+
+- \`unverified\` — claims not yet checked against a second source
+- \`contested\` — sources actively disagree
+- \`needs-review\` — a stable page to re-check (contradiction found, source changed)
+`
+}
+
+/**
+ * Lay out a new bundle: the folders, SCHEMA.md and log.md when missing, and
+ * the root index.md with bundle metadata (SPEC §8.1).
+ * @param root - the bundle root (made when missing).
+ * @param options - the display name, a one-sentence description, and today.
+ * @returns the files and folders made.
+ */
+export function initBundle(root: string, options: { readonly name: string, readonly description?: string, readonly date?: string }): string[] {
+  const date = options.date ?? localDate()
+  const made: string[] = []
+  mkdirSync(root, { recursive: true })
+  for (const dir of BUNDLE_DIRS) {
+    if (!existsSync(join(root, dir))) {
+      mkdirSync(join(root, dir), { recursive: true })
+      made.push(`${dir}/`)
+    }
+  }
+  if (!existsSync(join(root, 'SCHEMA.md'))) {
+    write(join(root, 'SCHEMA.md'), schemaSeed(options.name, date))
+    made.push('SCHEMA.md')
+  }
+  if (!existsSync(join(root, 'log.md'))) {
+    write(join(root, 'log.md'), `# Bundle Update Log\n\n## ${date}\n* **Initialization**: Bundle skeleton created by \`okf.js init\`.\n`)
+    made.push('log.md')
+  }
+  const fresh = !existsSync(join(root, 'index.md'))
+  writeIndex(root, { title: options.name, ...options.description === undefined ? {} : { description: options.description } })
+  if (fresh) made.push('index.md')
+  return made
+}
+
+// ───────────────────────────────────────────────────── official validator
+
+/** What the official validator reported. */
+export interface OfficialReport {
+  /** False when it could not run (no Python, no PyYAML, no script). */
+  readonly ran: boolean
+  readonly errors: string[]
+  readonly warnings: string[]
+  readonly infos: string[]
+  /** Why it did not run. */
+  readonly skipped?: string
+}
+
+/**
+ * Run the official OKF validator (`okf-generate/scripts/validate.py`) on a bundle.
+ * @param root - the bundle root.
+ * @param validator - the script.
+ * @param python - the Python executable.
+ * @returns its findings, or why it did not run.
+ */
+export function runOfficialValidator(root: string, validator: string, python: string): OfficialReport {
+  if (!existsSync(validator)) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${validator} is missing` }
+  const result = spawnSync(python, [validator, root, '--json'], { encoding: 'utf8', timeout: 120_000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } })
+  if (result.error !== undefined) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${python} could not run (${result.error.message})` }
+  if (result.status === 2) return { ran: false, errors: [], warnings: [], infos: [], skipped: (result.stderr || result.stdout).trim().split('\n').at(-1) ?? 'usage or setup problem' }
+  let report: { findings?: Array<{ path: string, line: number | null, level: string, code: string, message: string }> }
+  try {
+    report = JSON.parse(result.stdout) as typeof report
+  } catch {
+    return { ran: false, errors: [], warnings: [], infos: [], skipped: 'its output was not JSON' }
+  }
+  const errors: string[] = []
+  const warnings: string[] = []
+  const infos: string[] = []
+  // Extension keys without the x- prefix (I203) are this bundle's convention: one line, not one per page.
+  const unprefixed = (report.findings ?? []).filter(finding => finding.code === 'I203')
+  if (unprefixed.length > 0) infos.push(`I203 ${String(unprefixed.length)} page(s) use extension keys without the x- prefix (allowed; for example ${unprefixed[0]?.message.replace(/^extension keys without the x- prefix: /, '').replace(/ \(section.*$/, '') ?? ''})`)
+  for (const finding of report.findings ?? []) {
+    if (finding.code === 'I203') continue
+    const where = `/${finding.path.replace(/^\/+/, '')}${finding.line === null ? '' : `:${String(finding.line)}`}`
+    const line = `${where}: ${finding.code} ${finding.message}`
+    if (finding.level === 'error') errors.push(line)
+    else if (finding.level === 'warning') warnings.push(line)
+    else infos.push(line)
+  }
+  return { ran: true, errors, warnings, infos }
+}
+
+/**
+ * Format lint findings the way the CLI prints them.
+ * @param report - the findings.
+ * @returns the lines, ending with a count.
+ */
+export function formatLint(report: Pick<LintReport, 'errors' | 'warnings' | 'infos' | 'concepts'>): string {
+  const lines = [
+    ...report.errors.map(line => `ERROR: ${line}`),
+    ...report.warnings.map(line => `WARN: ${line}`),
+    ...report.infos.map(line => `INFO: ${line}`),
+  ]
+  lines.push('', `lint: ${String(report.errors.length)} error(s), ${String(report.warnings.length)} warning(s), ${String(report.infos.length)} info(s) across ${String(report.concepts)} concept file(s)`)
+  return lines.join('\n')
+}
+
+/**
+ * Find a bundle under a folder: the folder itself when it holds SCHEMA.md,
+ * else its one top-level folder that does.
+ * @param dir - the folder.
+ * @returns the bundle root, or undefined (none, or several).
+ */
+export function detectBundle(dir: string): string | undefined {
+  if (existsSync(join(dir, 'SCHEMA.md'))) return dir
+  let found: string[] = []
+  try {
+    found = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !ROOT_TOOL_DIRS.has(entry.name) && existsSync(join(dir, entry.name, 'SCHEMA.md'))).map(entry => join(dir, entry.name))
+  } catch {
+    return undefined
+  }
+  return found.length === 1 ? found[0] : undefined
+}

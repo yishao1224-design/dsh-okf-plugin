@@ -431,7 +431,8 @@ function EmptyHub({ store, data, t }: { readonly store: OkfStore, readonly data:
       <pre style={{ ...st('mdPre'), whiteSpace: 'pre-wrap' }}>{[
         'AGENTS.md                     rules for agents + empty project registry',
         'README.md',
-        'scripts/okf.py                shared OKF toolchain',
+        'scripts/okf.js                shared OKF toolchain (lint, index, links, log, drift, migrate)',
+        'skills/okf-generate, okf-consume  the official OKF agent skills',
         'published/Projects/           pages for the Azure DevOps wiki (generated)',
         '.github/wiki/check-pr.js      auto-merge checker',
         '.github/wiki/workflows/*.yml  auto-merge and ADO sync (move to .github/workflows to enable)',
@@ -532,7 +533,7 @@ function codeTitle(wiki: ProjectWiki, t: T): string {
 function initText(outcome: OpenOutcome, t: T): { kind: 'ok' | 'error', text: string } | undefined {
   const answer = outcome.answer
   if (answer.initializeError !== undefined) return { kind: 'error', text: t('team.initFailed', { reason: answer.initializeError }) }
-  // New project wiki with kb-setup: one prompt carries the setup (and the read-through, when asked for).
+  // New project wiki with okf-generate: one prompt carries the setup (and the read-through, when asked for).
   if (answer.setup !== undefined) {
     if (outcome.prefilled === true) return { kind: 'ok', text: t('team.setupPrefilled', { skill: answer.setup.skill }) }
     void navigator.clipboard?.writeText(answer.setup.prompt).catch(() => undefined)

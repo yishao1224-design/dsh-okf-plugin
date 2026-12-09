@@ -144,7 +144,7 @@ export interface AddLocalRequest {
   readonly name?: string
   /**
    * When the folder is empty, make it a new knowledge base (an editing
-   * workspace holding a fresh OKF bundle in `okf/` and `scripts/okf.py`)
+   * workspace that is itself a fresh OKF v0.3 bundle, with `scripts/okf.js`)
    * instead of refusing it. Default false.
    */
   readonly initialize?: boolean
@@ -158,10 +158,10 @@ export interface AddLocalAnswer {
     /** The folder that is now the editing workspace. */
     readonly workspace: string
     /**
-     * `skill`: DSH has the setup skill (kb-setup), so the folder holds only an
-     * empty `okf/` and `prompt` runs the skill in the new session.
-     * `toolchain`: okf.py init wrote the bundle. `skeleton`: Python could not
-     * run, so the plugin's built-in starter files were written.
+     * The bundle is always laid out. `skill`: DSH has the setup skill
+     * (okf-generate), and `prompt` runs it in the new session to fill in the
+     * schema. `toolchain`: no setup skill; the bundle is ready as it is.
+     * `skeleton` is no longer produced (kept for older clients).
      */
     readonly setup: 'skill' | 'toolchain' | 'skeleton'
     /** Text to prefill the new session's composer with (the setup skill's `/name` invocation). */
@@ -326,7 +326,12 @@ export interface WikiPage {
   readonly reviewedAt?: string
   readonly generatedBy?: string
   readonly generatedAt?: string
+  /** The OKF v0.3 trust tier, from verifications not older than `generated.at`. */
+  readonly tier?: 'unverified' | 'machine-confirmed' | 'human-reviewed'
+  /** Verified, but only before the last change. */
+  readonly verifiedBeforeChange?: boolean
   readonly staleAfter?: string
+  /** Up for review: tagged needs-review, on or past `stale_after`, or `stale_after` does not parse. */
   readonly overdue: boolean
 }
 
@@ -436,9 +441,10 @@ export interface MaintainAnswer {
    */
   readonly sync?: { readonly from?: string, readonly to: string, readonly files: number, readonly pages: number, readonly upToDate?: true, readonly fallback?: true }
   /**
-   * New project wiki with a setup skill (kb-setup) DSH can run: the bundle is
-   * left to it, and `prompt` (which carries the Initialize-from-code task too,
-   * when one was asked for) is prefilled in the new session.
+   * New project wiki with a setup skill (okf-generate) DSH can run: the bundle
+   * is laid out, and `prompt` (which fills in the schema, and carries the
+   * Initialize-from-code task too, when one was asked for) is prefilled in the
+   * new session.
    */
   readonly setup?: { readonly skill: string, readonly prompt: string }
   readonly pr?: OpenPrAnswer

@@ -90,6 +90,25 @@ await build({
   sourcemap: false,
 })
 
+// The OKF toolchain as a command: copied into wiki repositories and new
+// knowledge bases as scripts/okf.js. The banner carries its version, so the
+// plugin can tell an outdated copy without running it.
+const toolchainVersion = /TOOLCHAIN_VERSION = '([\w.-]+)'/.exec(readFileSync(new URL('./src/okf/toolchain.ts', import.meta.url), 'utf8'))?.[1]
+if (toolchainVersion === undefined) throw new Error('build: src/okf/toolchain.ts declares no TOOLCHAIN_VERSION')
+await build({
+  cwd: root,
+  entry: { okf: 'src/okf/cli.ts' },
+  outDir: 'lib',
+  format: ['esm'],
+  platform: 'node',
+  target: 'es2022',
+  fixedExtension: false,
+  clean: false,
+  dts: false,
+  sourcemap: false,
+  outputOptions: { banner: `#!/usr/bin/env node\n// okf.js TOOLCHAIN_VERSION = "${toolchainVersion}" (OKF toolchain of @local/dsh-okf; generated, do not edit)` },
+})
+
 // Browser half: the registered lazy factory.
 await build({
   cwd: root,

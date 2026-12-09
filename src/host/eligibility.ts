@@ -17,7 +17,8 @@
  * Anything else needs a person: editing a reviewed page (it resets to
  * unreviewed, which a person should see), deleting a page, touching
  * `SCHEMA.md`, `archive/`, an existing capture, or anything outside the bundle,
- * or a page that claims a human review the agent cannot give.
+ * or a page that newly records a human review (an agent may write one when
+ * the person confirmed it, but a person checks that before it merges).
  *
  * The same function backs the Team Wiki page's Open pull request and `lib/check-pr.js`, which
  * the wiki repository's CI runs before it enables auto-merge, so the label the
@@ -102,7 +103,7 @@ export function judge(bundleDir: string, files: readonly ChangedFile[]): Verdict
     pages.push({ path: rel, status: file.status, ...before === undefined ? {} : { before }, ...after === undefined ? {} : { after } })
     if (file.status === 'deleted') reasons.push(`deletes the page ${rel}`)
     if (before?.state === 'reviewed') reasons.push(`edits ${rel}, which ${before.reviewer ?? 'a person'} reviewed on ${before.reviewedAt ?? '?'}`)
-    if (after?.state === 'reviewed') reasons.push(`${rel} claims a human review; only a person may stamp verified`)
+    if (after?.tier === 'human-reviewed' && before?.tier !== 'human-reviewed') reasons.push(`${rel} records a human review; a person confirms it before it merges`)
   }
   return { eligible: reasons.length === 0, reasons, pages }
 }

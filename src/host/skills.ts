@@ -1,10 +1,10 @@
 /**
  * The knowledge-base skills this plugin ships, offered to DSH as a skill provider.
  *
- * `skills/kb-*` beside the built module are knowledgeAgent's lifecycle skills
- * (kb-setup, kb-ingest, kb-query, kb-review, kb-curate, kb-lint), copied in by
- * `scripts/sync-skills.mjs`. kb-setup carries `okf.py` next to its SKILL.md,
- * as it expects; the copy is the same file as `templates/hub/scripts/okf.py`.
+ * `skills/` beside the built module holds the official OKF agent skills,
+ * okf-generate and okf-consume, vendored unchanged and pinned to one commit by
+ * `scripts/sync-skills.mjs` (`skills/VERSION`). Each keeps its folder, so its
+ * `scripts/` and `references/` resolve from the skill's resource base.
  *
  * They are registered with `ctx.skills.registerProvider` (the way DSH's own
  * Office skill is) at DSH's bundled rank, the lowest priority: a same-named

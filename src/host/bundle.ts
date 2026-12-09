@@ -1,9 +1,9 @@
 /**
  * Find and read OKF bundles.
  *
- * OKF v0.2 defines a bundle as a directory of markdown files with YAML
- * frontmatter; the root `index.md` may declare `okf_version`, and toolchains
- * such as `okf.py` mark the root with a `SCHEMA.md`. Either marker makes a
+ * OKF v0.3 defines a bundle as a directory of markdown files with YAML
+ * frontmatter; the root `index.md` may declare `okf_version`, and the OKF
+ * toolchain (`okf.js`) marks the root with a `SCHEMA.md`. Either marker makes a
  * folder a bundle root here. Reading is permissive, as the spec asks of
  * consumers: unknown keys, unknown types and broken links never fail a read.
  */
@@ -18,9 +18,9 @@ import type { BundleSummary, LibraryEntry, PageContent, PageSummary } from '../t
 export const RESERVED = new Set(['index.md', 'log.md'])
 /** Folders never walked. */
 const SKIP = new Set(['.git', 'node_modules', '.obsidian', '.github', '.claude', '.vscode'])
-/** In a bundle that is its project's root: the toolchain's folders, never pages (okf.py's NON_BUNDLE_DIRS). */
+/** In a bundle that is its project's root: the toolchain's folders, never pages (see okf/toolchain.ts). */
 const ROOT_TOOL_DIRS = new Set(['scripts', 'skills', 'dist', '__pycache__'])
-/** In a bundle that is its project's root: project files beside the pages (okf.py's ROOT_PROJECT_FILES). */
+/** In a bundle that is its project's root: project files beside the pages (see okf/toolchain.ts). */
 const ROOT_PROJECT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE.md'])
 /** The most pages one summary lists. */
 export const PAGE_CAP = 5000
@@ -94,8 +94,9 @@ export async function findLocalBundleRoots(dir: string, depth = 3): Promise<stri
 async function markdownFiles(root: string): Promise<{ files: string[], truncated: boolean }> {
   const files: string[] = []
   let truncated = false
-  // A bundle that is its project's root carries the toolchain beside the pages (okf.py's root-bundle rule).
-  const projectRoot = await stat(join(root, 'scripts', 'okf.py')).then(info => info.isFile(), () => false)
+  // A bundle that is its project's root carries the toolchain beside the pages (okf.js, or the retired okf.py).
+  const isTool = (name: string): Promise<boolean> => stat(join(root, 'scripts', name)).then(info => info.isFile(), () => false)
+  const projectRoot = await isTool('okf.js') || await isTool('okf.py')
   const walk = async (current: string): Promise<void> => {
     const top = current === root
     const entries = await readdir(current, { withFileTypes: true })

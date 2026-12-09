@@ -88,7 +88,7 @@ export function logCommit(log: string): string | undefined {
 }
 
 /**
- * Add the sync entry to a log.md, as `okf.py log` adds entries: under
+ * Add the sync entry to a log.md, as `okf.js log` adds entries: under
  * today's `## YYYY-MM-DD` heading, newest first.
  * @param log - the log.md text, or undefined when there is none yet.
  * @param entry - what the sync did: the commit, the one before, and the repository.
@@ -103,7 +103,7 @@ export function addLogCommit(log: string | undefined, entry: { commit: string, f
 }
 
 /**
- * Add one entry to a log.md, as `okf.py log` adds entries: under today's
+ * Add one entry to a log.md, as `okf.js log` adds entries: under today's
  * `## YYYY-MM-DD` heading, newest first.
  * @param log - the log.md text, or undefined when there is none yet.
  * @param line - the entry, e.g. `* **Fix**: …`.
@@ -261,7 +261,7 @@ export function syncPrompt(task: SyncTask): string {
     '- Add a page for a new module or concept no page covers. For something removed, mark its page deprecated with a `## Deprecation` section; do not delete it.',
     '- Skip changes that do not change what the wiki says (tests, formatting, refactors with the same behaviour).',
     `- Capture a changed key file under \`${task.folder}/sources/\` as a new dated file only if a page needs it; never edit an existing capture.`,
-    `- Add a log entry, run \`python scripts/okf.py links --bundle ${task.folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
+    `- Add a log entry, run \`node scripts/okf.js links --bundle ${task.folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
     `- log.md already has a **Sync** entry recording \`code_commit: ${task.to}\`; keep it, and add your own entry for the pages you changed.`,
     '',
     'Never edit anything under `.code/`. When you are done, give me a short summary of what you changed and what you were unsure about; I will press Open pull request.',

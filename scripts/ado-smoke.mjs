@@ -3,7 +3,7 @@
  *
  * - A bare git repository plays https://dev.azure.com/acme/Wiki/_git/team-wiki
  *   (reached through `url.<file>.insteadOf`), with `okf/payments` from the
- *   knowledgeAgent fixture.
+ *   fixture bundle (`scripts/fixtures/bundle`).
  * - A local HTTP server stands in for the Azure DevOps REST API (pull
  *   requests, labels, statuses, auto-complete, connectionData). Azure Repos
  *   has no `refs/pull/<n>/head`, so the plugin fetches the source branch.
@@ -12,8 +12,7 @@
  *   the PR list with its verdict and statuses, Mark reviewed with the PAT's
  *   account as reviewer, and a completed pull request closing its workspace.
  *
- * Needs a knowledgeAgent checkout: `WIKI_FIXTURE`, else ../knowledgeAgent,
- * else /home/user/knowledgeAgent. Usage: node scripts/ado-smoke.mjs
+ * Needs a build (`npm run build`). Usage: node scripts/ado-smoke.mjs
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,10 +22,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const fixture = [process.env.WIKI_FIXTURE, join(root, '..', 'knowledgeAgent'), '/home/user/knowledgeAgent']
-  .filter(Boolean).map(path => resolve(path)).find(path => existsSync(join(path, 'okf', 'SCHEMA.md')) && existsSync(join(path, 'scripts', 'okf.py')))
-if (fixture === undefined) {
-  console.error('ado-smoke: no OKF fixture. Set WIKI_FIXTURE to a knowledgeAgent checkout (with okf/ and scripts/okf.py).')
+const fixture = resolve(process.env.WIKI_FIXTURE ?? join(root, 'scripts', 'fixtures', 'bundle'))
+if (!existsSync(join(fixture, 'SCHEMA.md')) || !existsSync(join(root, 'lib', 'okf.js'))) {
+  console.error('ado-smoke: needs the fixture bundle (scripts/fixtures/bundle) and a build (lib/okf.js).')
   process.exit(2)
 }
 const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
@@ -39,8 +37,8 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=smoke', '-c'
 const seed = join(work, 'seed')
 mkdirSync(join(seed, 'scripts'), { recursive: true })
 mkdirSync(join(seed, 'okf'), { recursive: true })
-cpSync(join(fixture, 'okf'), join(seed, 'okf', 'payments'), { recursive: true })
-cpSync(join(fixture, 'scripts', 'okf.py'), join(seed, 'scripts', 'okf.py'))
+cpSync(fixture, join(seed, 'okf', 'payments'), { recursive: true })
+cpSync(join(root, 'lib', 'okf.js'), join(seed, 'scripts', 'okf.js'))
 const reviewedPath = join(seed, 'okf', 'payments', 'concepts', 'knowledge-lifecycle.md')
 writeFileSync(reviewedPath, readFileSync(reviewedPath, 'utf8').replace(/^tags:/m, 'generated:\n  by: claude-code/opus-5\n  at: 2026-08-01\nverified:\n  - by: human:alice\n    at: 2026-08-27\ntags:'))
 git(seed, 'init', '-q')
@@ -202,7 +200,7 @@ check(!first.labels.includes('wiki-auto-merge') && first.autoComplete === undefi
 // ── Mark reviewed: the reviewer is the PAT's account ──
 const reviewed = must(await api('/api/okf/team/review', { method: 'POST', body: { folder: 'okf/payments', paths: ['concepts/release-process.md'] } }), 'mark reviewed')
 const pageText = readFileSync(join(ws, 'okf', 'payments', 'concepts', 'release-process.md'), 'utf8')
-check(reviewed.reviewer === 'alice@acme.com' && reviewed.marked.length === 1 && /verified:\n {2}- by: human:alice@acme\.com/.test(pageText), `review: ${JSON.stringify({ reviewer: reviewed.reviewer, marked: reviewed.marked })} ${pageText.slice(0, 400)}`)
+check(reviewed.reviewer === 'alice@acme.com' && reviewed.marked.length === 1 && /verified:\n {2}- by: "human:alice@acme\.com"/.test(pageText), `review: ${JSON.stringify({ reviewer: reviewed.reviewer, marked: reviewed.marked })} ${pageText.slice(0, 400)}`)
 check(reviewed.pr?.pr?.number === 101 && reviewed.pr.eligible === false && first.autoComplete === undefined, `the review goes into the same pull request, for a person: ${JSON.stringify(reviewed.pr ?? reviewed.prError)}`)
 
 // ── Completing the pull request closes the workspace and moves main/ ──
