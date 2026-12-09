@@ -77,9 +77,7 @@ export interface LibraryOptions {
   readonly gitTimeoutMs?: number
   /** Environment to read tokens from (a seam for tests). */
   readonly env?: NodeJS.ProcessEnv
-  /** The Python executable that runs okf.py when an empty folder becomes a knowledge base. Default `python` on Windows, else `python3`. */
-  readonly python?: string
-  /** The plugin's own okf.py, copied into a new knowledge base. */
+  /** The plugin's own okf.js, copied into a new knowledge base as scripts/okf.js. */
   readonly okfScript?: string
   /** A skill that sets up a new knowledge base when DSH has it (default none); see `starter.ts`. */
   readonly setupSkill?: string
@@ -360,7 +358,6 @@ export function openLibrary(options: LibraryOptions): Library {
         const already = (await load()).entries.find(entry => entry.workspace !== undefined && contains(entry.workspace, wanted))
         if (already !== undefined) throw new LibraryError('exists', `That folder is inside the workspace of "${already.id}".`, 409, { id: already.id })
         const made = await initKnowledgeBase(wanted, request.name?.trim() || basename(wanted), {
-          python: options.python ?? (process.platform === 'win32' ? 'python' : 'python3'),
           ...options.okfScript === undefined ? {} : { okfScript: options.okfScript },
           git: options.gitPath ?? 'git',
           timeoutMs: options.gitTimeoutMs ?? 300_000,

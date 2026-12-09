@@ -1,37 +1,46 @@
 /**
- * Copy knowledgeAgent's kb-* skills and its okf.py toolchain into this plugin.
+ * Vendor the official OKF agent skills into this plugin, pinned to one commit.
  *
- * - `<knowledgeAgent>/skills/kb-*`   → `skills/kb-*` (served to DSH as bundled skills)
- * - `<knowledgeAgent>/scripts/okf.py` → `templates/hub/scripts/okf.py` and
- *   `skills/kb-setup/okf.py` (kb-setup expects it next to its SKILL.md)
+ * - `<okf repo>/skills/okf-generate` and `okf-consume` → `skills/` (served to
+ *   DSH as bundled skills, and copied into a team wiki hub's `skills/` so
+ *   agents working there without the plugin have them too)
+ * - the repository's LICENSE.md → `skills/LICENSE.md` (Apache-2.0)
+ * - the commit → `skills/VERSION`
  *
- * knowledgeAgent stays the source of truth: edit the skills there, then run
- * this and commit the result. The smoke test checks the two okf.py copies match.
+ * The skills are copied unchanged: this plugin depends on them as published.
+ * Rules particular to a team wiki live in the hub's AGENTS.md and each
+ * bundle's SCHEMA.md, never in the skills.
  *
- * Usage: node scripts/sync-skills.mjs <path to a knowledgeAgent checkout>
+ * Usage: node scripts/sync-skills.mjs [ref]   (default: the current main)
+ * Needs git and network access to github.com.
  */
-import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+const REPO = 'https://github.com/open-knowledge-format/open-knowledge-format'
+const SKILLS = ['okf-generate', 'okf-consume']
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const from = process.argv[2]
-if (from === undefined) {
-  console.error('usage: node scripts/sync-skills.mjs <knowledgeAgent checkout>')
-  process.exit(2)
+const ref = process.argv[2] ?? 'main'
+const temp = mkdtempSync(join(tmpdir(), 'okf-skills-'))
+const git = (...args) => execFileSync('git', args, { cwd: temp, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
+try {
+  git('init', '-q')
+  git('remote', 'add', 'origin', REPO)
+  git('fetch', '-q', '--depth', '1', 'origin', ref)
+  git('checkout', '-q', 'FETCH_HEAD')
+  const commit = git('rev-parse', 'HEAD')
+  const target = join(root, 'skills')
+  rmSync(target, { recursive: true, force: true })
+  for (const name of SKILLS) {
+    if (!existsSync(join(temp, 'skills', name, 'SKILL.md'))) throw new Error(`${REPO} at ${ref} has no skills/${name}/SKILL.md`)
+    cpSync(join(temp, 'skills', name), join(target, name), { recursive: true })
+  }
+  cpSync(join(temp, 'LICENSE.md'), join(target, 'LICENSE.md'))
+  writeFileSync(join(target, 'VERSION'), `${REPO}/tree/${commit}/skills\n`)
+  console.log(`sync-skills: ${SKILLS.join(', ')} from ${REPO} @ ${commit}`)
+} finally {
+  rmSync(temp, { recursive: true, force: true })
 }
-const source = resolve(from)
-const script = join(source, 'scripts', 'okf.py')
-if (!existsSync(join(source, 'skills')) || !existsSync(script)) {
-  console.error(`sync-skills: ${source} has no skills/ or scripts/okf.py`)
-  process.exit(2)
-}
-const target = join(root, 'skills')
-rmSync(target, { recursive: true, force: true })
-const names = readdirSync(join(source, 'skills'), { withFileTypes: true })
-  .filter(entry => entry.isDirectory() && entry.name.startsWith('kb-') && existsSync(join(source, 'skills', entry.name, 'SKILL.md')))
-  .map(entry => entry.name)
-for (const name of names) cpSync(join(source, 'skills', name), join(target, name), { recursive: true })
-cpSync(script, join(root, 'templates', 'hub', 'scripts', 'okf.py'))
-if (names.includes('kb-setup')) cpSync(script, join(target, 'kb-setup', 'okf.py'))
-console.log(`sync-skills: ${names.join(', ')} and okf.py from ${source}`)

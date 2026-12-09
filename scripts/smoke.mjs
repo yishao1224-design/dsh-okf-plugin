@@ -17,7 +17,7 @@
  *
  * Usage: node scripts/smoke.mjs
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -163,7 +163,8 @@ answer = await api('/api/okf/bundle', { query: { id: 'alpha-kb' } })
 const summary = answer.body
 check(answer.status === 200 && summary.okfVersion === '0.2', `summary okfVersion ${JSON.stringify(summary?.okfVersion)}`)
 check(summary.pages.length === 6, `summary pages ${String(summary.pages?.length)}`)
-check(summary.types.Concept === 2 && summary.types.Schema === 1 && summary.states.active === 1 && summary.states.deprecated === 1, `summary counts ${JSON.stringify(summary.types)} ${JSON.stringify(summary.states)}`)
+// OKF 0.3: a page with no status (SCHEMA.md, the index page) counts as stable.
+check(summary.types.Concept === 2 && summary.types.Schema === 1 && summary.states.active === 3 && summary.states.deprecated === 1, `summary counts ${JSON.stringify(summary.types)} ${JSON.stringify(summary.states)}`)
 check(JSON.stringify(summary.untyped) === '["entities/gamma.md"]', `untyped ${JSON.stringify(summary.untyped)}`)
 const alpha = summary.pages.find(page => page.path === 'concepts/alpha.md')
 check(alpha?.title === 'Alpha Widget' && alpha.tags.join(',') === 'widgets,core' && alpha.stage === 'active', `alpha summary ${JSON.stringify(alpha)}`)
@@ -237,11 +238,14 @@ answer = await api('/api/okf/add-local', { method: 'POST', body: { path: blank }
 check(answer.status === 422 && answer.body.error.code === 'no-bundle' && readdirSync(blank).length === 0, `an empty folder is refused without initialize ${JSON.stringify(answer.body)}`)
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: blank, initialize: true } })
 check(answer.status === 200 && answer.body.entry.root === blank && answer.body.entry.workspace === realpathSync.native(blank) && answer.body.created?.workspace === realpathSync.native(blank), `initialize makes a knowledge base ${JSON.stringify(answer.body)}`)
-check(answer.body.created?.setup === 'toolchain' && answer.body.created?.prompt === undefined && answer.body.created?.gitInit === true, `okf.py init and git init ran ${JSON.stringify(answer.body.created)}`)
-for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'concepts', 'sources', 'scripts/okf.py', 'AGENTS.md', '.gitignore', '.git']) check(existsSync(join(blank, file)), `the new knowledge base has ${file}`)
-check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version') && !existsSync(join(blank, 'okf')), 'the new index.md carries okf_version')
+check(answer.body.created?.setup === 'toolchain' && answer.body.created?.prompt === undefined && answer.body.created?.gitInit === true, `the bundle is laid out and git init ran ${JSON.stringify(answer.body.created)}`)
+for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'concepts', 'sources', 'scripts/okf.js', 'AGENTS.md', '.gitignore', '.git']) check(existsSync(join(blank, file)), `the new knowledge base has ${file}`)
+check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version: "0.3"') && readFileSync(join(blank, 'index.md'), 'utf8').includes('title: "blank-kb"') && !existsSync(join(blank, 'okf')), 'the new index.md declares OKF 0.3 and the bundle title')
 check(!/^lifecycle:/m.test(readFileSync(join(blank, 'SCHEMA.md'), 'utf8')), 'the new SCHEMA.md has no lifecycle key')
-check(execFileSync('python3', [join(blank, 'scripts', 'okf.py'), 'lint'], { cwd: blank, encoding: 'utf8' }) !== undefined, 'the new bundle lints clean')
+{
+  const linted = spawnSync(process.execPath, [join(blank, 'scripts', 'okf.js'), 'lint', '--official', '--validator', join(root, 'skills', 'okf-generate', 'scripts', 'validate.py')], { cwd: blank, encoding: 'utf8' })
+  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)') && !linted.stdout.includes('official validator skipped'), `the new bundle lints clean, the official validator included: ${linted.stdout}${linted.stderr}`)
+}
 answer = await api('/api/okf/edit-workspace', { method: 'POST', body: { id: 'blank-kb' } })
 check(answer.status === 200 && answer.body.created === false && answer.body.workspace === realpathSync.native(blank), `the new knowledge base is already editable ${JSON.stringify(answer.body)}`)
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: blank, initialize: true } })
@@ -251,9 +255,9 @@ write(notEmpty, { 'notes.txt': 'mine\n' })
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: notEmpty, initialize: true } })
 check(answer.status === 422 && answer.body.error.code === 'no-bundle' && readdirSync(notEmpty).length === 1, `a folder with files of its own is never initialized ${JSON.stringify(answer.body)}`)
 answer = await api('/api/okf/bundle', { query: { id: 'blank-kb' } })
-check(answer.status === 200 && answer.body.okfVersion === '0.2' && answer.body.pages.map(page => page.path).join(',') === 'index.md,log.md,SCHEMA.md', `a root bundle lists only its pages, not AGENTS.md or scripts/ ${JSON.stringify(answer.body.pages?.map(page => page.path))}`)
+check(answer.status === 200 && answer.body.okfVersion === '0.3' && answer.body.pages.map(page => page.path).join(',') === 'index.md,log.md,SCHEMA.md', `a root bundle lists only its pages, not AGENTS.md or scripts/ ${JSON.stringify(answer.body.pages?.map(page => page.path))}`)
 await api('/api/okf/remove', { method: 'POST', body: { id: 'blank-kb' } })
-// The plugin's own kb-* skills, offered to DSH's skill registry; with them, setup goes to /kb-setup.
+// The official OKF skills the plugin ships, offered to DSH's skill registry; with them, a new knowledge base opens with /okf-generate.
 {
   const providers = []
   const skillRoutes = new Map()
@@ -268,20 +272,20 @@ await api('/api/okf/remove', { method: 'POST', body: { id: 'blank-kb' } })
   check(skillInjected.join('|') === 'systemPrompt|skills|tools' && providers.length === 1 && providers[0].name === 'dsh-okf', `the skill provider registers ${skillInjected.join('|')}`)
   const listed = await providers[0].list({ cwd: work })
   const names = listed.map(candidate => candidate.name).join(',')
-  check(names === 'kb-curate,kb-ingest,kb-lint,kb-query,kb-review,kb-setup', `bundled skills ${names}`)
+  check(names === 'okf-consume,okf-generate', `bundled skills ${names}`)
   check(listed.every(candidate => candidate.rank === 600 && candidate.source === 'bundled' && candidate.provider === 'dsh-okf' && candidate.invocation.userInvocable && candidate.invocation.modelInvocable && candidate.description.length > 20 && existsSync(candidate.path)), 'bundled skills sit at the bundled rank with a description and a file')
-  const setupSkill = listed.find(candidate => candidate.name === 'kb-setup')
+  const setupSkill = listed.find(candidate => candidate.name === 'okf-generate')
   const loaded = await providers[0].get(setupSkill, { cwd: work })
-  check(loaded?.content.startsWith('# kb-setup') === true && !loaded.content.includes('\nname: kb-setup') && existsSync(join(loaded.resourceBase.path, 'okf.py')), 'kb-setup loads without its frontmatter, with okf.py beside it')
-  check(readFileSync(join(root, 'skills', 'kb-setup', 'okf.py'), 'utf8') === readFileSync(join(root, 'templates', 'hub', 'scripts', 'okf.py'), 'utf8'), 'skills/kb-setup/okf.py is the same toolchain as templates/hub/scripts/okf.py (run npm run sync-skills)')
+  check(loaded?.content.startsWith('# Generate an OKF bundle') === true && !loaded.content.includes('\nname: okf-generate') && existsSync(join(loaded.resourceBase.path, 'scripts', 'validate.py')), 'okf-generate loads without its frontmatter, with its validator beside it')
+  check(/^https:\/\/github\.com\/open-knowledge-format\/open-knowledge-format\/tree\/[0-9a-f]{40}\/skills$/m.test(readFileSync(join(root, 'skills', 'VERSION'), 'utf8')) && existsSync(join(root, 'skills', 'LICENSE.md')), 'the official skills are pinned to a commit and carry their license')
   check(await providers[0].get({ ...setupSkill, locator: join(work, 'gone') }, { cwd: work }) === undefined, 'a skill that went away loads as undefined')
   const fresh = join(work, 'bundled-kb')
   mkdirSync(fresh)
   const response = await skillRoutes.get('/api/okf/add-local').fetch(new Request('http://127.0.0.1:3080/api/okf/add-local', { method: 'POST', body: JSON.stringify({ path: fresh, initialize: true }), headers: { 'content-type': 'application/json' } }))
   const made = await response.json()
-  check(response.status === 200 && made.created?.setup === 'skill' && made.created?.prompt?.startsWith('/kb-setup ') === true && readdirSync(fresh).join(',') === '.git', `with the bundled kb-setup the session gets /kb-setup ${JSON.stringify(made)}`)
+  check(response.status === 200 && made.created?.setup === 'skill' && made.created?.prompt?.startsWith('/okf-generate ') === true && existsSync(join(fresh, 'SCHEMA.md')) && existsSync(join(fresh, 'scripts', 'okf.js')), `with the bundled okf-generate the bundle is laid out and the session gets /okf-generate ${JSON.stringify(made)}`)
 }
-// With a kb-setup skill DSH can see, setup is left to the skill: an empty okf/ and the /kb-setup prompt.
+// With a setup skill DSH can see in a skill folder, the session gets its prompt; the bundle is laid out either way.
 {
   const skills = join(work, 'skill-home')
   write(skills, {
@@ -293,12 +297,12 @@ await api('/api/okf/remove', { method: 'POST', body: { id: 'blank-kb' } })
   mkdirSync(target)
   const made = await skilled.addLocal({ path: target, initialize: true })
   check(made.created?.setup === 'skill' && made.created?.prompt?.startsWith('/kb-setup ') === true && made.entry.root === target && made.entry.workspace === realpathSync.native(target), `kb-setup takes the setup ${JSON.stringify(made)}`)
-  check(existsSync(join(target, '.git')) && readdirSync(target).join(',') === '.git', 'with kb-setup the plugin only runs git init')
+  check(existsSync(join(target, '.git')) && existsSync(join(target, 'SCHEMA.md')) && existsSync(join(target, 'index.md')), 'with a setup skill the bundle is still laid out')
   const hidden = host.openLibrary({ dir: join(work, 'hidden-library'), setupSkill: 'kb-hidden', skillRoots: [skills] })
   const plain = join(work, 'hidden-kb')
   mkdirSync(plain)
   const fallback = await hidden.addLocal({ path: plain, initialize: true })
-  check(fallback.created?.setup === 'skeleton' && fallback.created?.prompt === undefined && existsSync(join(plain, 'SCHEMA.md')), `a skill people cannot invoke is not used ${JSON.stringify(fallback.created)}`)
+  check(fallback.created?.setup === 'toolchain' && fallback.created?.prompt === undefined && existsSync(join(plain, 'SCHEMA.md')), `a skill people cannot invoke is not used ${JSON.stringify(fallback.created)}`)
 }
 // The folder dialog: this test machine has none, which answers 501, not a hang.
 if (process.platform === 'linux' && !['zenity', 'kdialog'].some(name => { try { execFileSync('which', [name], { stdio: 'ignore' }); return true } catch { return false } })) {

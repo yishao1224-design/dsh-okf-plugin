@@ -1,5 +1,5 @@
 /**
- * Run `git` and the OKF toolchain (`python scripts/okf.py`) as child processes.
+ * Run `git` (and other tools) as child processes.
  *
  * Git never prompts: `GIT_TERMINAL_PROMPT=0` and a null askpass turn a missing
  * credential into an error the model can report, instead of a hung process.

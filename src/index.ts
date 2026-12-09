@@ -12,9 +12,12 @@
  * - A system-prompt context that tells the model which bundle its session uses,
  *   where its folder is, and what its catalog holds. The model reads the pages
  *   with the Harness's own file tools.
- * - knowledgeAgent's kb-* skills (`skills/`, see `host/skills.ts`) as a DSH
- *   skill provider, reached through `ctx.inject(['skills'])`, so `/kb-setup`
- *   and the others work without copying them anywhere.
+ * - The official OKF skills okf-generate and okf-consume (`skills/`, vendored
+ *   unchanged by `scripts/sync-skills.mjs`, see `host/skills.ts`) as a DSH
+ *   skill provider, reached through `ctx.inject(['skills'])`, so
+ *   `/okf-generate` and `/okf-consume` work without copying them anywhere.
+ * - The OKF toolchain (`okf/toolchain.ts`, built as `lib/okf.js`): Open pull
+ *   request runs it in-process, and wiki repositories carry it as `scripts/okf.js`.
  * - Two model tools, `wiki_sync_from_code` and `wiki_open_pr` (see
  *   `host/tools.ts`), so an automation task can run Sync from code and Open
  *   pull request without the page. Reached through `ctx.inject(['tools'])`.
@@ -29,6 +32,7 @@
  *
  * @module @local/dsh-okf
  */
+import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,15 +73,15 @@ export interface Config {
    * The skill that sets up a new knowledge base in an empty local folder,
    * when DSH has it in `<DSH home>/skills`, `~/.agents/skills` or `skillDirs`:
    * the new session's composer is then prefilled with `/<setupSkill>`.
-   * Default `kb-setup` (knowledgeAgent's); `''` always uses the plugin's own setup.
+   * Default `okf-generate` (the official OKF skill this plugin ships); `''` never prefills one.
    */
   readonly setupSkill?: string
   /** More folders to look for `setupSkill` in (DSH's `customSkillDirs`), searched before the user folders. */
   readonly skillDirs?: readonly string[]
   /**
-   * Offer the plugin's own copies of knowledgeAgent's kb-* skills (kb-setup,
-   * kb-ingest, kb-query, kb-review, kb-curate, kb-lint) to DSH, at the bundled
-   * rank so a same-named skill in a skill folder wins. Default true.
+   * Offer the official OKF skills this plugin ships (okf-generate,
+   * okf-consume) to DSH, at the bundled rank so a same-named skill in a skill
+   * folder wins. Default true.
    */
   readonly skills?: boolean
   /** Give the model the Team Wiki tools `wiki_sync_from_code` and `wiki_open_pr`. Default true. */
@@ -94,9 +98,9 @@ export interface TeamConfigRow {
   readonly ref?: string
   /** Where to look for project wikis when the hub has no AGENTS.md registry. Default: the repository root. */
   readonly root?: string
-  /** The Python executable that runs okf.py. Default `python` on Windows, else `python3`. */
+  /** The Python executable that runs the official OKF validator. Default `python` on Windows, else `python3`. */
   readonly python?: string
-  /** The toolchain, relative to the repository. Default `scripts/okf.py`. */
+  /** Where the hub keeps the toolchain command, relative to the repository. Default `scripts/okf.js`. */
   readonly okfScript?: string
   /** GitHub host name; set it for GitHub Enterprise Server, e.g. `github.acme.com`. Default `github.com`. */
   readonly githubHost?: string
@@ -480,13 +484,38 @@ function count(value: unknown, fallback: number, name: string): number {
 }
 
 /**
+ * The official skills as hub files: `skills/<path>` → the file the plugin ships.
+ * @param root - the plugin's `skills/` folder.
+ * @returns repository path → source file.
+ */
+function skillFiles(root: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (dir: string, rel: string): void => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === '__pycache__') continue
+      const path = rel === '' ? entry.name : `${rel}/${entry.name}`
+      if (entry.isDirectory()) walk(join(dir, entry.name), path)
+      else if (entry.isFile()) out[`skills/${path}`] = join(dir, entry.name)
+    }
+  }
+  walk(root, '')
+  return out
+}
+
+/**
  * Register the routes and the prompt context.
  * @param ctx - the Host context.
  * @param config - the row config.
  */
 export function apply(ctx: HostContext, config: Config | null | undefined = {}): void {
   const settings = config ?? {}
-  // The kb-* skills beside the built module, once DSH's skill registry has taken them.
+  // The official OKF skills beside the built module, once DSH's skill registry has taken them.
   const skillsRoot = fileURLToPath(new URL('../skills/', import.meta.url))
   let skillsServed = false
   // DSH's filesystem skill provider order after the project roots (a new folder has none).
@@ -499,10 +528,9 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     dir: settings.libraryDir ?? join(dshHome(), 'okf'),
     ...settings.gitPath === undefined ? {} : { gitPath: settings.gitPath },
     gitTimeoutMs: count(settings.gitTimeoutMs, 300_000, 'gitTimeoutMs'),
-    python: settings.team?.python ?? (process.platform === 'win32' ? 'python' : 'python3'),
     // An empty local folder gets the same toolchain Set up the hub writes.
-    okfScript: fileURLToPath(new URL('../templates/hub/scripts/okf.py', import.meta.url)),
-    setupSkill: settings.setupSkill ?? 'kb-setup',
+    okfScript: fileURLToPath(new URL('./okf.js', import.meta.url)),
+    setupSkill: settings.setupSkill ?? 'okf-generate',
     skillRoots,
     bundledSkill,
   })
@@ -512,23 +540,27 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
   }
   const teamRow = settings.team ?? {}
   // The setup skill DSH can run now: a copy in a skill folder, else the one this plugin serves.
-  const setupSkill = settings.setupSkill ?? 'kb-setup'
+  const setupSkill = settings.setupSkill ?? 'okf-generate'
   const resolveSetupSkill = async (): Promise<string | undefined> => {
     if (setupSkill === '') return undefined
     const found = await findSkill(setupSkill, skillRoots) ?? await bundledSkill(setupSkill)
     return found === undefined ? undefined : setupSkill
   }
+  const okfScript = teamRow.okfScript ?? 'scripts/okf.js'
   const team = openTeam({
     setupSkill: resolveSetupSkill,
     dir: join(library.dir, 'team'),
     library,
     git: settings.gitPath ?? 'git',
     python: teamRow.python ?? (process.platform === 'win32' ? 'python' : 'python3'),
-    okfScript: teamRow.okfScript ?? 'scripts/okf.py',
-    // lib/index.js runs from the installed package: the template and the checker ship beside it.
+    okfScript,
+    okfValidator: join(skillsRoot, 'okf-generate', 'scripts', 'validate.py'),
+    // lib/index.js runs from the installed package: the template, the toolchain, the skills and the checker ship beside it.
     hubTemplate: {
       dir: fileURLToPath(new URL('../templates/hub/', import.meta.url)),
       files: {
+        [okfScript]: fileURLToPath(new URL('./okf.js', import.meta.url)),
+        ...skillFiles(skillsRoot),
         '.github/wiki/check-pr.js': fileURLToPath(new URL('./check-pr.js', import.meta.url)),
         '.github/wiki/workflows/wiki-auto-merge.yml': fileURLToPath(new URL('../examples/wiki-auto-merge.yml', import.meta.url)),
         '.github/wiki/workflows/wiki-auto-complete-ado.yml': fileURLToPath(new URL('../examples/wiki-auto-complete-ado.yml', import.meta.url)),
@@ -578,7 +610,7 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
         scope.skills.registerProvider(skillProvider(skillsRoot))
         skillsServed = true
       } catch (error) {
-        console.warn('[okf] could not offer the kb-* skills to DSH:', error)
+        console.warn('[okf] could not offer the OKF skills to DSH:', error)
       }
     })
   }

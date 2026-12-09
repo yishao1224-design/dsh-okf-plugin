@@ -1,7 +1,8 @@
 /**
  * The Team Wiki: one hub repository holding every project's OKF bundle, with
- * the projects listed in its AGENTS.md registry (see registry.ts), a shared
- * `scripts/okf.py` and `skills/kb-*`, and `published/Projects/<project>/`
+ * the projects listed in its AGENTS.md registry (see registry.ts), the shared
+ * toolchain `scripts/okf.js` and the official OKF skills under `skills/`
+ * (okf-generate, okf-consume), and `published/Projects/<project>/`
  * (pages kb-publish renders for people, synced to the Azure DevOps wiki after
  * merge). Without a registry, every folder holding a SCHEMA.md under the wiki
  * root (default: the repository root) is a project.
@@ -21,11 +22,13 @@
  *   on a new branch and
  *   registers the project wiki there as a library entry with `workspace` set,
  *   so the session the browser opens in that DSH Workspace may edit it.
- * - **New project wiki** does the same, then scaffolds the folder with
- *   `okf.py init` and opens the setup as the first pull request.
+ * - **New project wiki** does the same, then lays the bundle out (SCHEMA.md,
+ *   index.md, log.md) and, when the okf-generate skill is available, opens the
+ *   session with it prefilled to fill in the schema.
  *
- * **Open pull request** runs the repository's own toolchain (`links`, `index`,
- * `lint`, `log`) over the workspace, resets any reviewed page that was edited
+ * **Open pull request** runs the OKF toolchain (`links`, `index`, `lint` with
+ * the official validator, `log`; see okf/toolchain.ts) over the project's
+ * bundle in the workspace, resets any reviewed page that was edited
  * without resetting its stamp, commits only the project wiki's folder, pushes
  * the branch and opens or updates the pull request, labelled for auto-merge
  * when the change only touches unreviewed pages.
@@ -54,7 +57,9 @@ import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
 import { addLogCommit, addLogLine, affectedPages, citedCommit, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
 import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
-import { run, RunError } from './run.ts'
+import { run } from './run.ts'
+import { appendLog, expandLinks, formatLint, initBundle, lint as lintBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
+import { freshness } from '../okf/time.ts'
 import type {
   ChangedPage, ChangesAnswer, GitProvider, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
   PullsAnswer, PullView, TeamConfig, TeamStatus, WikiDetail, WikiPage, WikiStats,
@@ -90,12 +95,17 @@ export interface TeamOptions {
   readonly dir: string
   readonly library: Library
   readonly git: string
+  /** The Python executable that runs the official OKF validator. */
   readonly python: string
-  /** The toolchain script, relative to the repository. */
+  /** Where the hub keeps the toolchain command (`scripts/okf.js`), relative to the repository. */
   readonly okfScript: string
+  /** The official validator the plugin ships (`skills/okf-generate/scripts/validate.py`). */
+  readonly okfValidator?: string
   /**
    * What Set up the hub writes: a folder copied as is, plus single files
-   * (repository path → source file), e.g. the CI checker and the workflows.
+   * (repository path → source file): the toolchain, the official skills, the
+   * CI checker and the workflows. The single files are the hub's tooling,
+   * which a later round refreshes when the plugin's toolchain is newer.
    */
   readonly hubTemplate?: { readonly dir: string, readonly files: Readonly<Record<string, string>> }
   readonly githubHost: string
@@ -114,9 +124,9 @@ export interface TeamOptions {
   /** A repository to connect when none is yet (row config `team:`). */
   readonly preset?: { readonly url: string, readonly ref?: string, readonly root?: string }
   /**
-   * The setup skill DSH can run now (e.g. `kb-setup`), or undefined. With one,
-   * New project wiki leaves the bundle to it: the session opens with
-   * `/<skill> …` prefilled instead of the plugin scaffolding the folder.
+   * The setup skill DSH can run now (e.g. `okf-generate`), or undefined. With
+   * one, New project wiki opens the session with `/<skill> …` prefilled to fill
+   * in the schema the plugin laid out.
    */
   readonly setupSkill?: () => Promise<string | undefined>
 }
@@ -195,7 +205,7 @@ export { publishedDir } from './publish.ts'
 
 /** Folders inside a bundle that are never project wikis of their own. */
 const BUNDLE_PARTS = new Set(['concepts', 'entities', 'comparisons', 'queries', 'archive', 'sources'])
-/** Top-level folders okf.py never treats as bundles. */
+/** Top-level folders the OKF toolchain never treats as bundles. */
 const NON_BUNDLE_DIRS = new Set(['.git', '.github', '.claude', '.agents', '.cursor', 'node_modules', 'scripts', 'skills', 'dist', '__pycache__'])
 /** How long a pull request list is served from memory. */
 const PULLS_TTL_MS = 60_000
@@ -326,7 +336,7 @@ function countsAsPage(rel: string): boolean {
  */
 export async function readWikiPages(dir: string): Promise<WikiPage[]> {
   const pages: WikiPage[] = []
-  const now = today()
+  const now = Date.now()
   const walk = async (folder: string, rel: string): Promise<void> => {
     let entries
     try {
@@ -356,7 +366,8 @@ export async function readWikiPages(dir: string): Promise<WikiPage[]> {
       const meta = parsePage(source).meta
       const review = reviewState(source)
       const staleAfter = metaText(meta, 'stale_after')
-      const overdue = review.stage === 'needs_review' || (staleAfter !== undefined && staleAfter.slice(0, 10) < now)
+      // Stale on or after stale_after; a value that does not parse is never fresh (OKF §5.5).
+      const overdue = review.stage === 'needs_review' || freshness(staleAfter, now) !== 'fresh'
       const type = metaText(meta, 'type')
       pages.push({
         path,
@@ -368,6 +379,8 @@ export async function readWikiPages(dir: string): Promise<WikiPage[]> {
         ...review.reviewedAt === undefined ? {} : { reviewedAt: review.reviewedAt },
         ...review.generatedBy === undefined ? {} : { generatedBy: review.generatedBy },
         ...review.generatedAt === undefined ? {} : { generatedAt: review.generatedAt },
+        tier: review.tier,
+        ...review.verifiedBeforeChange === true ? { verifiedBeforeChange: true } : {},
         ...staleAfter === undefined ? {} : { staleAfter },
         overdue,
       })
@@ -394,7 +407,7 @@ export function statsOf(pages: readonly WikiPage[]): WikiStats {
 /**
  * Find the project wikis in a checkout: the wiki folder itself when it holds a
  * SCHEMA.md, and each folder directly under it that does. With an empty root,
- * every top-level folder holding a SCHEMA.md (okf.py's own detection rule).
+ * every top-level folder holding a SCHEMA.md (the OKF toolchain's own detection rule).
  * @param repo - the checkout.
  * @param root - the wiki folder, repository-relative.
  * @returns repository-relative folders, sorted.
@@ -1023,7 +1036,6 @@ export function openTeam(options: TeamOptions): Team {
   const checkoutCode = async (record: MaintainRecord): Promise<NonNullable<MaintainAnswer['initialize']>> => {
     const { url, rel, commit } = await prepareCode(record)
     await recordCommit(record, commit, url)
-    const date = today()
     const folder = record.wiki
     const resource = sourceTemplate(url, commit)
     const prompt = [
@@ -1033,7 +1045,7 @@ export function openTeam(options: TeamOptions): Team {
       '1. Survey: the directory tree, README and docs, build and dependency files, entry points, configuration, CI, and tests.',
       '2. Then read the main modules in full, following the code from the entry points.',
       '',
-      `Write these pages in \`${folder}/\`, following its SCHEMA.md, all as unreviewed drafts (status: draft, generated: { by: ${options.agentActor}, at: ${date} }):`,
+      `Write these pages in \`${folder}/\`, following its SCHEMA.md, all as unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
       '- an overview: what the project is for, who uses it, its main flows;',
       '- the architecture: the components, how they talk to each other, where data lives;',
       '- one page per main module or service: its job, key files, interfaces and dependencies;',
@@ -1041,8 +1053,8 @@ export function openTeam(options: TeamOptions): Team {
       '- how to build, run, test and deploy it, with the exact commands;',
       '- conventions, pitfalls and open questions you noticed.',
       '',
-      `Back every claim with the code: capture the few key files (README, main configuration, schemas) as dated files under \`${folder}/sources/\`, and list what a page relies on in its \`sources\` (resource: ${resource}). Summarize; do not copy code wholesale.`,
-      `Link the pages to each other and from index.md, then run \`python scripts/okf.py links --bundle ${folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
+      `Back every claim with the code: capture the few key files (README, main configuration, schemas) as dated files under \`${folder}/sources/\`, list what a page relies on in its \`sources\` (resource: ${resource}), and cite each claim with a footnote whose label is the source id. Summarize; do not copy code wholesale.`,
+      `Link the pages to each other with relative links, then run \`node ${options.okfScript} links --bundle ${folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
       `Never edit anything under \`.code/\`. When you are done, give me a short summary of what you wrote and what you were unsure about; I will press Open pull request.`,
     ].join('\n')
     return { code: rel, repo: url, commit, prompt }
@@ -1283,7 +1295,7 @@ export function openTeam(options: TeamOptions): Team {
     const team = needTeam(data)
     const open = await openRecordOf(data, folder)
     if (open !== undefined) {
-      // A hub without the toolchain: the session needs scripts/okf.py from the start (the pull request carries it).
+      // A hub without the current toolchain: the session needs it from the start (the pull request carries it).
       await ensureToolchain(open.workspace)
       const entry = await options.library.put(entryFor(open))
       return { record: open, entry, workspace: open.workspace, created: false }
@@ -1320,13 +1332,8 @@ export function openTeam(options: TeamOptions): Team {
       await save(data)
       await ensureToolchain(record.workspace)
       const skill = await options.setupSkill?.().catch(() => undefined)
-      if (skill === undefined) {
-        await scaffold(record.workspace, folder, name, schemaFrom === undefined ? undefined : join(mainDir, schemaFrom, 'SCHEMA.md'))
-      } else {
-        // The setup skill writes the bundle in the session; the folder (and a copied schema) exist now.
-        await mkdir(join(record.workspace, ...folder.split('/')), { recursive: true })
-        if (schemaFrom !== undefined) await copyFile(join(mainDir, schemaFrom, 'SCHEMA.md'), join(record.workspace, ...folder.split('/'), 'SCHEMA.md'))
-      }
+      // The plugin lays the bundle out; the setup skill, when there is one, fills in the schema in the session.
+      await scaffold(record.workspace, folder, name, schemaFrom === undefined ? undefined : join(mainDir, schemaFrom, 'SCHEMA.md'), request.summary?.trim() || undefined)
       // Register the project in the hub's AGENTS.md (created when missing).
       const agents = join(record.workspace, 'AGENTS.md')
       const before = await readFile(agents, 'utf8').catch(() => '')
@@ -1356,82 +1363,96 @@ export function openTeam(options: TeamOptions): Team {
 
   /**
    * The composer text that runs the setup skill for a new project wiki.
-   * @param skill - the skill, e.g. `kb-setup`.
+   * @param skill - the skill, e.g. `okf-generate`.
    * @param record - the new wiki's workspace record.
    * @param copied - the wiki whose SCHEMA.md was copied in, if any.
    * @param code - the Initialize-from-code task to continue with, if any.
    * @returns the prompt.
    */
   const wikiSetupPrompt = (skill: string, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
-    `/${skill} Set up the ${record.wikiName} project wiki as the OKF bundle \`${record.wiki}/\` of this team wiki repository: \`python ${options.okfScript} init --bundle ${record.wiki}\`. Do not ask for a bundle name, and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
-    `Add \`wiki_name: "${record.wikiName}"\` to the frontmatter of its SCHEMA.md.`,
-    ...copied === undefined ? [] : [`Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, and only rewrite the Domain for this project.`],
+    `/${skill} The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; SCHEMA.md, index.md and log.md are laid out. Follow the hub's AGENTS.md and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
+    copied === undefined
+      ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Ask me what the project covers if you cannot tell.'
+      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, and only rewrite the Domain for this project.`,
     ...code === undefined
       ? ['When the schema is ready, tell me; I will press Open pull request.']
       : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code],
   ].join('\n')
 
-  /** Lay out a new project wiki in a workspace. */
+  /** The hub's tooling: the single files Set up the hub writes (toolchain, official skills, checker, workflows). */
+  const tooling = (): Array<[string, string]> => Object.entries(options.hubTemplate?.files ?? {})
+  /** Files of the retired Python toolchain a hub may still carry. */
+  const LEGACY_TOOLING = ['scripts/okf.py']
+
   /**
-   * Keep a workspace's toolchain current: copy the plugin's own
-   * `scripts/okf.py` (the one Set up the hub writes) to `okfScript` when the
-   * hub has none, or when the hub's copy is older (its `TOOLCHAIN_VERSION`
-   * is lower, or it has none). A hub copy that is newer or the same version
-   * is left alone, so a hub that updated its toolchain by hand keeps it.
-   * Without it New project wiki could only write a stub SCHEMA.md, and Open
-   * pull request could not run links, index, lint or log.
+   * Keep a workspace's tooling current. The plugin's toolchain (`okfScript`)
+   * is copied in when the hub has none or an older one (a lower
+   * `TOOLCHAIN_VERSION`); the rest of the tooling (official skills, checker,
+   * workflows) travels with it then. A hub whose toolchain is the same version
+   * or newer is left alone. A hub
+   * still on the retired `scripts/okf.py` loses it, and its AGENTS.md rules
+   * (above the project registry) are rewritten for the new toolchain.
    * @param repo - the workspace.
-   * @returns what changed (the round's pull request then carries the file).
+   * @returns what changed (the round's pull request then carries it).
    */
-  const ensureToolchain = async (repo: string): Promise<'added' | 'updated' | undefined> => {
+  const ensureToolchain = async (repo: string): Promise<{ readonly changed: boolean, readonly migrated: boolean }> => {
+    const files = tooling()
+    const own = files.find(([path]) => path === options.okfScript)
+    if (own === undefined || !(await isFile(own[1]))) return { changed: false, migrated: false }
     const script = join(repo, ...options.okfScript.split('/'))
-    const bundled = options.hubTemplate === undefined ? undefined : join(options.hubTemplate.dir, ...options.okfScript.split('/'))
-    if (bundled === undefined || !(await isFile(bundled))) return undefined
     const present = await isFile(script)
+    let refresh = !present
     if (present) {
-      const ours = toolchainVersion(await readFile(bundled, 'utf8'))
+      const ours = toolchainVersion(await readFile(own[1], 'utf8'))
       const theirs = toolchainVersion(await readFile(script, 'utf8'))
-      if (ours === undefined || compareVersions(theirs ?? '0', ours) >= 0) return undefined
+      refresh = ours !== undefined && compareVersions(theirs ?? '0', ours) < 0
     }
-    await mkdir(join(script, '..'), { recursive: true })
-    await copyFile(bundled, script)
-    return present ? 'updated' : 'added'
+    let changed = false
+    for (const [path, source] of refresh ? files : []) {
+      const target = join(repo, ...path.split('/'))
+      const next = await readFile(source)
+      const current = await readFile(target).catch(() => undefined)
+      if (current !== undefined && current.equals(next)) continue
+      await mkdir(join(target, '..'), { recursive: true })
+      await writeFile(target, next)
+      changed = true
+    }
+    let migrated = false
+    for (const path of LEGACY_TOOLING) {
+      const target = join(repo, ...path.split('/'))
+      if (!(await isFile(target))) continue
+      await rm(target, { force: true })
+      migrated = true
+    }
+    if (migrated && options.hubTemplate !== undefined) {
+      const agents = join(repo, 'AGENTS.md')
+      const current = await readFile(agents, 'utf8').catch(() => undefined)
+      const template = await readFile(join(options.hubTemplate.dir, 'AGENTS.md'), 'utf8').catch(() => undefined)
+      if (current !== undefined && template !== undefined) await writeFile(agents, withAgentRules(current, template))
+    }
+    return { changed: changed || migrated, migrated }
   }
 
-  const scaffold = async (repo: string, folder: string, name: string, schemaFrom: string | undefined): Promise<void> => {
+  /**
+   * Lay out a new project wiki in a workspace: the bundle folders, SCHEMA.md
+   * (copied from another project, or the starter), log.md, and index.md with
+   * the bundle's title and description (OKF §8.1).
+   * @param repo - the workspace.
+   * @param folder - the bundle folder in the hub.
+   * @param name - the project's name.
+   * @param schemaFrom - a SCHEMA.md to copy, if any.
+   * @param summary - the project's one-line summary, for index.md's description.
+   */
+  const scaffold = async (repo: string, folder: string, name: string, schemaFrom: string | undefined, summary: string | undefined): Promise<void> => {
     const target = join(repo, ...folder.split('/'))
     await mkdir(target, { recursive: true })
     if (schemaFrom !== undefined) await copyFile(schemaFrom, join(target, 'SCHEMA.md'))
-    const script = join(repo, options.okfScript)
-    if (await isFile(script)) {
-      await run(options.python, [script, 'init', '--bundle', folder], { cwd: repo, timeoutMs: options.timeoutMs })
-      // init also re-syncs the repository's skill copies; a wiki pull request carries only its folder.
-      await git(repo, ['checkout', '--quiet', '--', '.', `:(exclude)${folder}`]).catch(() => undefined)
-      await git(repo, ['clean', '-fdq', '--', '.', `:(exclude)${folder}`]).catch(() => undefined)
-    } else {
-      const date = today()
-      if (!(await isFile(join(target, 'SCHEMA.md')))) {
-        await writeFile(join(target, 'SCHEMA.md'), [
-          '---', 'type: Reference', `title: ${name} — Schema & Conventions`, `description: Conventions for the ${name} project wiki.`,
-          'status: draft', `created: ${date}`, `updated: ${date}`, '---', '',
-          `# ${name} — Schema & Conventions`, '',
-          'Every page is OKF v0.2 markdown with YAML frontmatter: `type`, `title`, `description`, `status` (`draft | stable | deprecated`), `updated`. A stable page that needs re-checking carries the `needs-review` tag.',
-          'Pages an agent writes are unreviewed drafts. A person marks a page reviewed by adding `verified: [{ by: human:<id>, at: <date> }]` and setting `status: stable`.',
-          '',
-        ].join('\n'))
-      }
-      await writeFile(join(target, 'log.md'), `# Log\n\n## ${date}\n\n- **Creation**: set up the ${name} project wiki.\n`)
-    }
+    initBundle(target, { name, description: summary ?? `The ${name} project wiki: what the project is, how it works, and how the team works on it.` })
     const schemaPath = join(target, 'SCHEMA.md')
     const schema = splitPage(await readFile(schemaPath, 'utf8'))
     if (schema !== undefined) {
       const values: Record<string, string[]> = { wiki_name: [`wiki_name: ${JSON.stringify(name)}`], updated: [`updated: ${today()}`] }
       await writeFile(schemaPath, joinPage({ ...schema, block: setKeys(schema.block, values) }))
-    }
-    if (await isFile(script)) {
-      await run(options.python, [script, 'index', '--bundle', folder], { cwd: repo, timeoutMs: options.timeoutMs })
-    } else if (!(await isFile(join(target, 'index.md')))) {
-      await writeFile(join(target, 'index.md'), `---\nokf_version: "0.2"\n---\n\n# ${name}\n\n* [Schema & Conventions](SCHEMA.md)\n`)
     }
   }
 
@@ -1515,19 +1536,19 @@ export function openTeam(options: TeamOptions): Team {
     const base = baseOf(data)
     const prefix = `${record.wiki}/`
     // What a wiki pull request may carry: the bundle, the project's published pages, and (for a new project) its registry row.
-    // A hub without the toolchain gets the plugin's copy in this pull request (a person merges it once).
-    await ensureToolchain(repo)
-    const scriptFile = join(repo, ...options.okfScript.split('/'))
-    const baseScript = await git(repo, ['show', `origin/${base}:${options.okfScript}`]).catch(() => undefined)
-    const ownScript = await readFile(scriptFile, 'utf8').catch(() => undefined)
-    // The workspace's toolchain differs from the base branch only when ensureToolchain added or refreshed it.
-    const toolchainAdded = baseScript === undefined && ownScript !== undefined
-    const toolchainUpdated = baseScript !== undefined && ownScript !== undefined && baseScript.replace(/\r\n/g, '\n').trimEnd() !== ownScript.replace(/\r\n/g, '\n').trimEnd()
-    const scope = [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, ...record.isNew === true ? ['AGENTS.md'] : [], ...toolchainAdded || toolchainUpdated ? [options.okfScript] : []]
+    // A hub without the current toolchain gets the plugin's copy in this pull request (a person merges it once).
+    const refreshed = await ensureToolchain(repo)
+    const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING]
+    const toolingChanged = parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...toolingPaths]).catch(() => '')).map(change => change.path)
+    const agentsChanged = refreshed.migrated || parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--', 'AGENTS.md']).catch(() => '')).length > 0 && toolingChanged.some(path => LEGACY_TOOLING.includes(path))
+    const scope = [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, ...record.isNew === true || agentsChanged ? ['AGENTS.md'] : [], ...toolingChanged]
     const inScope = (path: string): boolean => scope.some(item => path === item || path.startsWith(`${item}/`))
     const notes: string[] = []
-    if (toolchainAdded) notes.push(`The hub had no ${options.okfScript}, so this pull request adds the plugin's copy (the toolchain that writes SCHEMA.md and runs links, index and lint). It needs a person once.`)
-    if (toolchainUpdated) notes.push(`The hub's ${options.okfScript} is older than the plugin's (version ${toolchainVersion(baseScript ?? '') ?? 'unknown'} → ${toolchainVersion(ownScript ?? '') ?? 'unknown'}), so this pull request updates it. It needs a person once.`)
+    if (toolingChanged.length > 0) {
+      notes.push(`This pull request also brings the hub's tooling up to the plugin's (${toolingChanged.length > 6 ? `${toolingChanged.slice(0, 6).join(', ')} and ${String(toolingChanged.length - 6)} more` : toolingChanged.join(', ')}). It needs a person once.`)
+      if (toolingChanged.some(path => path.startsWith('.github/wiki/workflows/'))) notes.push('The workflows under .github/wiki/workflows/ changed: copy them to .github/workflows/ again after merging, so CI runs the new toolchain.')
+    }
+    if (toolingChanged.some(path => LEGACY_TOOLING.includes(path))) notes.push('scripts/okf.py is retired: the hub now uses scripts/okf.js and the official OKF skills under skills/, and AGENTS.md says so.')
     let title = request.title?.trim() ?? ''
     let summary = request.summary?.trim() ?? ''
 
@@ -1555,21 +1576,28 @@ export function openTeam(options: TeamOptions): Team {
     const inside = changed.filter(change => change.path.startsWith(prefix))
     const outside = changed.filter(change => !inScope(change.path))
     if (outside.length > 0) notes.push(`Left out (outside ${scope.join(', ')}): ${outside.map(change => change.path).slice(0, 20).join(', ')}`)
-    const script = join(repo, options.okfScript)
-    const hasScript = await isFile(script)
-    const okf = (...args: string[]): Promise<string> => run(options.python, [script, ...args, '--bundle', record.wiki], { cwd: repo, timeoutMs: options.timeoutMs })
+    const bundle = join(repo, ...record.wiki.split('/'))
     let lint = ''
-    if (hasScript && inside.length > 0) {
-      await okf('links')
-      await okf('index')
-      try {
-        lint = await okf('lint')
-      } catch (error) {
-        if (error instanceof RunError) {
-          throw new LibraryError('lint-failed', `okf.py lint failed, so nothing was committed or pushed. Ask the session to fix these, then try again:\n${[error.stdout, error.message].filter(Boolean).join('\n').slice(0, 6000)}`, 422)
+    let linted = false
+    if (inside.length > 0 && await exists(bundle)) {
+      expandLinks(bundle)
+      writeIndex(bundle)
+      const report = lintBundle(bundle)
+      if (options.okfValidator !== undefined) {
+        const official = runOfficialValidator(bundle, options.okfValidator, options.python)
+        if (official.ran) {
+          report.errors.push(...official.errors.map(line => `official ${line}`))
+          report.warnings.push(...official.warnings.map(line => `official ${line}`))
+          report.infos.push(...official.infos.map(line => `official ${line}`))
+        } else {
+          notes.push(`The official OKF validator did not run (${official.skipped ?? 'unknown reason'}); it needs Python 3.9+ with PyYAML. CI runs it before merging.`)
         }
-        throw error
       }
+      lint = formatLint(report)
+      if (report.errors.length > 0) {
+        throw new LibraryError('lint-failed', `lint failed, so nothing was committed or pushed. Ask the session to fix these, then try again:\n${lint.slice(0, 6000)}`, 422)
+      }
+      linted = true
       for (const change of inside) {
         const rel = change.path.slice(prefix.length)
         if (rel === 'index.md' || rel === 'log.md' || !rel.endsWith('.md')) continue
@@ -1580,10 +1608,8 @@ export function openTeam(options: TeamOptions): Team {
         if (!deleted) {
           pageTitle = await readFile(join(repo, change.path), 'utf8').then(source => metaText(parsePage(source).meta, 'title') ?? rel, () => rel)
         }
-        await okf('log', `**${verb}**: [${pageTitle.replace(/[[\]]/g, '')}](/${rel}) — ${title || record.wikiName}`)
+        appendLog(bundle, `**${verb}**: [${pageTitle.replace(/[[\]]/g, '')}](${encodeURI(rel)}) — ${title || record.wikiName}`)
       }
-    } else if (!hasScript) {
-      notes.push(`${options.okfScript} is not in the repository, so links, index, lint and log were skipped and the pull request needs a person.`)
     }
 
     // 2 · Commit only the project wiki's folder.
@@ -1616,7 +1642,7 @@ export function openTeam(options: TeamOptions): Team {
 
     const verdict = judge(record.wiki, files)
     const reasons = [...verdict.reasons]
-    if (!hasScript) reasons.push('lint did not run')
+    if (!linted && files.some(file => file.path.startsWith(prefix))) reasons.push('lint did not run')
     if (mergeBase === undefined) reasons.push(`no common history with origin/${base}`)
     const eligible = reasons.length === 0
 
@@ -1701,7 +1727,7 @@ export function openTeam(options: TeamOptions): Team {
       const email = await git(temp, ['config', 'user.email']).catch(() => '')
       const identity = email === '' ? (/^(.*?)\s*<([^>]+)>$/.exec(options.commitAuthor) ?? []) : []
       const who = identity.length === 3 ? ['-c', `user.name=${identity[1] ?? ''}`, '-c', `user.email=${identity[2] ?? ''}`] : []
-      await git(temp, [...who, 'commit', '--quiet', '-m', 'Set up the team wiki hub\n\nAGENTS.md with an empty project registry, scripts/okf.py, published/Projects/,\nand the auto-merge checker and workflows under .github/wiki/.'])
+      await git(temp, [...who, 'commit', '--quiet', '-m', `Set up the team wiki hub\n\nAGENTS.md with an empty project registry, ${options.okfScript} (the OKF toolchain),\nthe official OKF skills under skills/, published/Projects/,\nand the auto-merge checker and workflows under .github/wiki/.`])
       await git(temp, ['push', '--quiet', team.url, `HEAD:refs/heads/${base}`], token)
     } finally {
       await rm(temp, { recursive: true, force: true })
@@ -1745,11 +1771,10 @@ export function openTeam(options: TeamOptions): Team {
       // index.md becomes the landing page: bring it up to date first, as Open
       // pull request will (a source file just added is listed there), so
       // publishing again right after renders the same pages.
-      const script = join(record.workspace, options.okfScript)
-      if (await isFile(script)) {
-        await run(options.python, [script, 'index', '--bundle', folder], { cwd: record.workspace, timeoutMs: options.timeoutMs }).catch((error: unknown) => {
-          console.warn('[okf] okf.py index failed before publishing; rendering the index as it is:', error)
-        })
+      try {
+        writeIndex(bundle)
+      } catch (error) {
+        console.warn('[okf] index failed before publishing; rendering the index as it is:', error)
       }
       await walk(bundle, '')
       const rendered = renderBundle(files, {
@@ -1810,12 +1835,27 @@ export function openTeam(options: TeamOptions): Team {
 }
 
 /**
- * The `TOOLCHAIN_VERSION` an okf.py declares.
+ * The `TOOLCHAIN_VERSION` a toolchain declares (okf.js in its banner, the retired okf.py as a constant).
  * @param source - the script.
  * @returns the version (a date such as `2026.11.23`), or undefined when it declares none.
  */
 export function toolchainVersion(source: string): string | undefined {
-  return /^TOOLCHAIN_VERSION\s*=\s*["']([\w.-]+)["']/m.exec(source)?.[1]
+  return /^(?:\/\/ okf\.js )?TOOLCHAIN_VERSION\s*=\s*["']([\w.-]+)["']/m.exec(source)?.[1]
+}
+
+/**
+ * A hub AGENTS.md with its rules (everything above `## Project registry`)
+ * taken from the template, and its registry kept as it is.
+ * @param current - the hub's AGENTS.md.
+ * @param template - the plugin's template AGENTS.md.
+ * @returns the new text; the current one when either has no registry heading.
+ */
+export function withAgentRules(current: string, template: string): string {
+  const heading = /^## Project registry\s*$/m
+  const mine = heading.exec(current)
+  const theirs = heading.exec(template)
+  if (mine === null || theirs === null) return current
+  return template.slice(0, theirs.index) + current.slice(mine.index)
 }
 
 /**
@@ -1896,7 +1936,7 @@ function fold(path: string): string {
  * @param pages - each changed page with its review state before and after.
  * @param eligible - the auto-merge verdict.
  * @param reasons - why it needs a person.
- * @param lint - okf.py lint output.
+ * @param lint - lint output.
  * @param notes - anything the run noticed.
  * @param workspace - the maintenance workspace id.
  * @returns markdown.
@@ -1917,8 +1957,8 @@ export function prBody(summary: string, pages: readonly { path: string, status: 
       ? 'Eligible: lint passed and every page touched was unreviewed. CI re-checks this before merging.'
       : `Needs a person:\n${reasons.map(reason => `- ${reason}`).join('\n')}`,
     '',
-    'Pages written by the agent are unreviewed drafts. To mark a page reviewed, a person adds `verified: [{ by: human:<you>, at: <date> }]`, sets `status: stable` (removing a `needs-review` tag) and a `stale_after` date.',
-    ...lint === '' ? [] : ['', '<details><summary>okf.py lint</summary>', '', '```', lint.slice(0, 4000), '```', '</details>'],
+    'Pages written by the agent are unreviewed drafts. A person marks a page reviewed with Mark reviewed on the Team Wiki page, which records `verified: { by: "human:<id>", at: <date-time> }`, sets `status: stable` (removing a `needs-review` tag) and a `stale_after` date. A review counts only while it is not older than the page\'s `generated.at` (OKF v0.3).',
+    ...lint === '' ? [] : ['', '<details><summary>lint</summary>', '', '```', lint.slice(0, 4000), '```', '</details>'],
     ...notes.length === 0 ? [] : ['', ...notes.map(note => `> ${note}`)],
     '',
     `<!-- dsh-okf team-wiki workspace=${workspace} eligible=${String(eligible)} -->`,

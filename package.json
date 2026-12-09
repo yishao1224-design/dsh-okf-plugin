@@ -12,6 +12,7 @@
     "lib/index.js",
     "lib/client.js",
     "lib/check-pr.js",
+    "lib/okf.js",
     "examples/wiki-auto-merge.yml",
     "examples/wiki-auto-complete-ado.yml",
     "examples/wiki-publish-to-ado.yml",
@@ -24,7 +25,8 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "sync-skills": "node scripts/sync-skills.mjs",
-    "smoke": "node scripts/smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/ado-smoke.mjs"
+    "okf": "node lib/okf.js",
+    "smoke": "node scripts/smoke.mjs && node scripts/okf-smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/ado-smoke.mjs"
   },
   "dsh": {
     "bundle": {

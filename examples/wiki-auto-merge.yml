@@ -2,6 +2,8 @@
 #
 # Copy to .github/workflows/wiki-auto-merge.yml in the team wiki hub, and
 # lib/check-pr.js from this plugin (dsh-okf) to .github/wiki/check-pr.js.
+# The plugin's Set up the hub does both copies under .github/wiki/, and puts
+# the toolchain at scripts/okf.js and the official OKF skills under skills/.
 # Works on github.com and on GitHub Enterprise (set `runs-on` to your runners).
 #
 # The hub keeps one OKF bundle per project (project-a/, project-b/, …), listed
@@ -46,10 +48,21 @@ jobs:
         run: |
           git show "origin/${{ github.base_ref }}:.github/wiki/check-pr.js" > "$RUNNER_TEMP/check-pr.mjs"
           node "$RUNNER_TEMP/check-pr.mjs" "origin/${{ github.base_ref }}" HEAD
-      - name: Lint that project wiki (okf.py from the base branch)
+      - name: Lint that project wiki (toolchain and official OKF validator from the base branch)
         run: |
-          git show "origin/${{ github.base_ref }}:scripts/okf.py" > scripts/okf.py
-          python scripts/okf.py lint --bundle "${{ steps.check.outputs.wiki }}"
+          base="origin/${{ github.base_ref }}"
+          tools="$RUNNER_TEMP/okf"
+          mkdir -p "$tools"
+          if git show "$base:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
+            git show "$base:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
+            python -m pip install --quiet pyyaml
+            node "$tools/okf.mjs" lint --bundle "${{ steps.check.outputs.wiki }}" --official --validator "$tools/validate.py"
+          else
+            # A hub not yet moved off the retired Python toolchain.
+            git show "$base:scripts/okf.py" > "$tools/okf.py"
+            mkdir -p scripts && cp "$tools/okf.py" scripts/okf.py
+            python scripts/okf.py lint --bundle "${{ steps.check.outputs.wiki }}"
+          fi
       - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

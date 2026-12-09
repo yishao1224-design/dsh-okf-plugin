@@ -49,10 +49,20 @@ steps:
     name: check
     displayName: Only unreviewed pages of one project wiki changed (checker from the base branch)
   - bash: |
-      base="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
-      git show "origin/$base:scripts/okf.py" > scripts/okf.py
-      python scripts/okf.py lint --bundle "$(check.wiki)"
-    displayName: Lint that project wiki (okf.py from the base branch)
+      set -e
+      base="origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      tools="$AGENT_TEMPDIRECTORY/okf"
+      mkdir -p "$tools"
+      if git show "$base:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
+        git show "$base:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
+        python -m pip install --quiet pyyaml
+        node "$tools/okf.mjs" lint --bundle "$(check.wiki)" --official --validator "$tools/validate.py"
+      else
+        # A hub not yet moved off the retired Python toolchain.
+        mkdir -p scripts && git show "$base:scripts/okf.py" > scripts/okf.py
+        python scripts/okf.py lint --bundle "$(check.wiki)"
+      fi
+    displayName: Lint that project wiki (toolchain and official OKF validator from the base branch)
     condition: and(succeeded(), eq(variables['check.eligible'], 'true'))
   - bash: |
       curl --fail --silent --show-error -X PATCH \

@@ -2,8 +2,8 @@
  * Smoke-test the Team Wiki end to end, without a Harness, a browser or the network.
  *
  * - A bare git repository plays the team wiki on GitHub: `okf/payments` is a
- *   copy of knowledgeAgent's bundle (one page stamped reviewed by a person) and
- *   `scripts/okf.py` is its toolchain. Git reaches it under the GitHub URL
+ *   copy of the fixture bundle in `scripts/fixtures/bundle` (one page stamped
+ *   reviewed by a person) and `scripts/okf.js` is the built toolchain. Git reaches it under the GitHub URL
  *   through a `url.<file>.insteadOf` rule, so every git command the plugin runs
  *   is real.
  * - A local HTTP server stands in for the GitHub REST API (pull requests,
@@ -16,8 +16,8 @@
  *   PR list with verdicts, New project wiki, a merged PR closing its workspace,
  *   and the built CI checker `lib/check-pr.js`.
  *
- * Needs a knowledgeAgent checkout: `WIKI_FIXTURE`, else ../knowledgeAgent,
- * else /home/user/knowledgeAgent. Usage: node scripts/team-smoke.mjs
+ * Needs a build (`npm run build`); the official validator runs when Python
+ * has PyYAML. Usage: node scripts/team-smoke.mjs
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,10 +27,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const fixture = [process.env.WIKI_FIXTURE, join(root, '..', 'knowledgeAgent'), '/home/user/knowledgeAgent']
-  .filter(Boolean).map(path => resolve(path)).find(path => existsSync(join(path, 'okf', 'SCHEMA.md')) && existsSync(join(path, 'scripts', 'okf.py')))
-if (fixture === undefined) {
-  console.error('team-smoke: no OKF fixture. Set WIKI_FIXTURE to a knowledgeAgent checkout (with okf/ and scripts/okf.py).')
+const fixture = resolve(process.env.WIKI_FIXTURE ?? join(root, 'scripts', 'fixtures', 'bundle'))
+if (!existsSync(join(fixture, 'SCHEMA.md')) || !existsSync(join(root, 'lib', 'okf.js'))) {
+  console.error('team-smoke: needs the fixture bundle (scripts/fixtures/bundle) and a build (lib/okf.js).')
   process.exit(2)
 }
 const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
@@ -43,8 +42,8 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=smoke', '-c'
 const seed = join(work, 'seed')
 mkdirSync(join(seed, 'scripts'), { recursive: true })
 mkdirSync(join(seed, 'okf'), { recursive: true })
-cpSync(join(fixture, 'okf'), join(seed, 'okf', 'payments'), { recursive: true })
-cpSync(join(fixture, 'scripts', 'okf.py'), join(seed, 'scripts', 'okf.py'))
+cpSync(fixture, join(seed, 'okf', 'payments'), { recursive: true })
+cpSync(join(root, 'lib', 'okf.js'), join(seed, 'scripts', 'okf.js'))
 writeFileSync(join(seed, 'README.md'), '# team wiki\n')
 const reviewedPath = join(seed, 'okf', 'payments', 'concepts', 'knowledge-lifecycle.md')
 writeFileSync(reviewedPath, readFileSync(reviewedPath, 'utf8').replace(/^tags:/m, 'generated:\n  by: claude-code/opus-5\n  at: 2026-08-01\nverified:\n  - by: human:alice\n    at: 2026-08-27\ntags:'))
@@ -198,11 +197,11 @@ check(status.wikis[0].maintainId === record.id && status.maintains.length === 1,
 must(await api('/api/okf/session', { method: 'POST', body: { sessionId: 's-m', bundleId: maintained.entry.id } }), 'select')
 await new Promise((done) => { setTimeout(done, 50) })
 let text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: ws } } } })
-check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: dsh/smoke') && text.includes('Never add or edit a verified entry') && text.includes('Open pull request'), `maintain context: ${text.slice(0, 1200)}`)
+check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: "dsh/smoke"') && text.includes('Never set status: stable') && text.includes('okf-generate') && text.includes('Open pull request'), `maintain context: ${text.slice(0, 1200)}`)
 const wikiPath = maintained.entry.root.slice(ws.length + 1).split(/[\\/]/).join('/')
 check(text.includes(`link a bundle file by its path from the session's workspace, ${wikiPath}/<path> (e.g. [SCHEMA.md](${wikiPath}/SCHEMA.md)), never with a leading /`) && text.includes(`for example ${wikiPath}/concepts/foo.md`), `reply links are workspace-relative: ${text.slice(0, 1600)}`)
 text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: join(work, 'elsewhere') } } } })
-check(text.includes('Do not edit the bundle from this session') && !text.includes('Never add or edit a verified entry'), 'outside its workspace the wiki is read-only')
+check(text.includes('Do not edit the bundle from this session') && !text.includes('Never set status: stable'), 'outside its workspace the wiki is read-only')
 
 // ── Open pull request: a new unreviewed page → eligible ──
 const today = new Date().toISOString().slice(0, 10)
@@ -223,7 +222,7 @@ check(pr.notes.some(note => note.includes('Left out') && note.includes('README.m
 check(pulls[0].labels.includes('wiki-auto-merge') && pulls[0].base === 'main' && pulls[0].head === record.branch && pulls[0].body.includes('Eligible'), `pr 1 on GitHub: ${JSON.stringify(pulls[0]).slice(0, 300)}`)
 check(seen.filter(line => line.includes('/pulls')).every(line => line.endsWith('auth=yes')), 'GitHub calls carry the token')
 const log = readFileSync(join(ws, 'okf', 'payments', 'log.md'), 'utf8')
-check(log.includes('**Creation**: [Release Process](/concepts/release-process.md) — Add the release process page'), `log line: ${log.slice(0, 300)}`)
+check(log.includes('**Creation**: [Release Process](concepts/release-process.md) — Add the release process page'), `log line: ${log.slice(0, 300)}`)
 check(readFileSync(join(ws, 'okf', 'payments', 'index.md'), 'utf8').includes('concepts/release-process.md'), 'index.md lists the new page')
 check(git(origin, 'rev-parse', `refs/heads/${record.branch}`) === git(ws, 'rev-parse', 'HEAD'), 'the branch is pushed')
 check(git(ws, 'log', '-1', '--format=%B').includes(`Wiki-Workspace: ${record.id}`), 'the commit names its workspace')
@@ -248,7 +247,7 @@ check(changes.files.some(file => file.path.endsWith('knowledge-lifecycle.md') &&
 pr = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: record.id } }), 'open-pr 2')
 check(pr.stamped.join() === 'concepts/knowledge-lifecycle.md' && pr.eligible === false && pr.reasons.some(reason => reason.includes('alice reviewed')) && pr.pr?.reused === true && pr.pr.number === 1, `pr 2: ${JSON.stringify(pr)}`)
 const reset = readFileSync(lifecycle, 'utf8')
-check(/^status: draft$/m.test(reset) && !/^lifecycle:/m.test(reset) && /by: dsh\/smoke/.test(reset) && reset.includes('human:alice'), 'the edited reviewed page is an unreviewed draft that keeps its history')
+check(/^status: draft$/m.test(reset) && !/^lifecycle:/m.test(reset) && /by: "dsh\/smoke"/.test(reset) && /at: "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/.test(reset) && reset.includes('human:alice'), 'the edited reviewed page is an unreviewed draft that keeps its history')
 check(!pulls[0].labels.includes('wiki-auto-merge') && pulls[0].body.includes('Needs a person'), 'the auto-merge label comes off')
 check(pulls[0].title === 'Add the release process page', `an update without a title keeps the pull request's title: ${pulls[0].title}`)
 git(clone, 'fetch', '-q', 'origin')
@@ -274,7 +273,7 @@ check(created.record.isNew === true && /^wiki\/new-settlement-[0-9a-f]{4}$/.test
 check(created.prError === undefined && created.pr?.pr?.number === 2 && created.pr.eligible === false && created.pr.reasons.some(reason => reason.includes('SCHEMA.md')), `setup PR: ${JSON.stringify(created.pr ?? created.prError)}`)
 check(created.pr.files.every(path => path.startsWith('okf/settlement/') || path === 'AGENTS.md') && /\| Payments \|.*`okf\/payments\/` \|\n\| Settlement Wiki \|.*`okf\/settlement\/` \|/.test(readFileSync(join(created.workspace, 'AGENTS.md'), 'utf8')) && created.pr.files.includes('okf/settlement/SCHEMA.md') && created.pr.files.includes('okf/settlement/index.md'), `setup files: ${created.pr.files.join(', ')}`)
 check(/^wiki_name: "Settlement Wiki"$/m.test(readFileSync(join(nws, 'okf', 'settlement', 'SCHEMA.md'), 'utf8')), 'SCHEMA.md carries the wiki name')
-check(git(nws, 'status', '--porcelain') === '', 'okf.py init leaves nothing outside the new wiki')
+check(git(nws, 'status', '--porcelain') === '', 'laying out the bundle leaves nothing outside the new wiki')
 status = must(await api('/api/okf/team'), 'status 2')
 check(status.maintains.some(item => item.id === created.record.id && item.pr?.number === 2) && status.wikis.length === 1, 'the new wiki is pending until it merges')
 list = must(await api('/api/okf/team/pulls', { query: { refresh: '1' } }), 'pulls 3')
