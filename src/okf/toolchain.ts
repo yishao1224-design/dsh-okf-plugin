@@ -59,8 +59,12 @@ const SOURCE_FILE_MAX_BYTES = 100 * 1024 * 1024
 const SOURCE_FILE_IGNORE = new Set(['.gitkeep', '.ds_store', 'thumbs.db', 'desktop.ini'])
 /** Folders `init` makes. */
 export const BUNDLE_DIRS: string[] = []
-/** Folders with a fixed meaning: files handed over as-is (never Markdown), and retired pages. Never topic folders. */
-export const FIXED_DIRS = new Set(['sources', 'archive'])
+/** Where saved answers (`type: Query` pages) live, and nothing else. */
+export const QUERY_DIR = 'queries'
+/** Folders with a fixed meaning: saved answers, files handed over as-is (never Markdown), and retired pages. Never topic folders. */
+export const FIXED_DIRS = new Set([QUERY_DIR, 'sources', 'archive'])
+/** How an index describes a fixed folder. */
+const FIXED_DIR_DESCRIPTIONS: Readonly<Record<string, string>> = { [QUERY_DIR]: 'saved answers to real questions', sources: 'files handed over as-is', archive: 'retired pages' }
 /** Above this many pages at the bundle root, lint suggests topic folders. */
 export const FLAT_PAGE_LIMIT = 20
 /** The index sections, in order; other top-level folders follow alphabetically. */
@@ -527,6 +531,13 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       errors.push(`${r}: a source capture page; no capture is kept in git: cite the source by URL in the citing page's sources[].resource (pinned to a commit for a repository file). 'okf.js migrate' replaces captures that carry a source_url with it`)
       continue
     }
+    // Saved answers live in queries/, and only they do (archived ones excepted).
+    if (!archived) {
+      const isQuery = type.toLowerCase() === 'query'
+      const inQueries = top[0] === QUERY_DIR
+      if (isQuery && !inQueries) warnings.push(`${r}: a Query page (saved answer) belongs in ${QUERY_DIR}/; move it with 'okf.js move ${relative(root, page.path).split(sep).join('/')} ${QUERY_DIR}/'`)
+      if (!isQuery && inQueries) warnings.push(`${r}: only Query pages (saved answers) live in ${QUERY_DIR}/; this one is '${type}': move it to the root or a topic folder with 'okf.js move'`)
+    }
     for (const field of ['title', 'description', 'updated']) {
       if (text(page.meta, field) === undefined) warnings.push(`${r}: missing '${field}'`)
     }
@@ -666,7 +677,7 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
   }
   const folderEntry = (folder: string, fromDir: string): string => {
     const link = `${posix.relative(fromDir === '' ? '.' : fromDir, folder)}/`
-    return `* [${folderTitle(folder.split('/').at(-1) ?? folder)}](${encodeURI(link)}) - ${described.get(folder) ?? `the pages under ${folder}/`}`
+    return `* [${folderTitle(folder.split('/').at(-1) ?? folder)}](${encodeURI(link)}) - ${described.get(folder) ?? FIXED_DIR_DESCRIPTIONS[folder] ?? `the pages under ${folder}/`}`
   }
   const dirOf = (page: Page): string => posix.dirname(relOf(page.path)).replace(/^\.$/, '')
 
@@ -1055,8 +1066,9 @@ before its first use (\`okf.js lint\` warns about an unlisted one).
 
 Pages live at the bundle root until the bundle grows. Then they move into
 topic folders: for a code project, one per main module or area, not one per
-type. Only the folders listed here may hold pages, besides \`archive/\` (retired
-pages); \`sources/\` holds no pages, only files handed over as-is. Adding a folder is a
+type. Only the folders listed here may hold pages, besides the fixed ones:
+\`queries/\` (saved answers, \`type: Query\` pages only), \`archive/\` (retired
+pages) and \`sources/\`, which holds no pages, only files handed over as-is. Adding a folder is a
 change to this file, which a person reviews. Move pages with
 \`node scripts/okf.js move <page> <folder>/\`, which repoints every link, then
 run \`index\`: each folder gets its own \`index.md\`.
@@ -1095,7 +1107,7 @@ run \`index\`: each folder gets its own \`index.md\`.
   page links to it, or an index lists it (\`okf.js index\` does that).
 - **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
   answer took real work and the user asks to keep it, write it with
-  \`okf-generate\` as a \`type: Query\` page, \`status: draft\`: the question as
+  \`okf-generate\` as a \`type: Query\` page in \`queries/\`, \`status: draft\`: the question as
   the title, the conclusion first, then the reasoning. Link the pages it drew
   on and list their own \`sources\` it relies on. It is reviewed like any page;
   when the answer later becomes a stable fact, fold it into a Concept and
