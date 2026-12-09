@@ -37,7 +37,7 @@ export function suggestPr(wiki: string, files: readonly SummaryFile[], options: 
   const added = pages.filter(file => file.status === 'added')
   const modified = pages.filter(file => file.status === 'modified')
   const deleted = pages.filter(file => file.status === 'deleted')
-  const captures = files.filter(file => file.path.startsWith('sources/') && file.status === 'added')
+  const captures = files.filter(file => file.path.startsWith('sources/') && !file.path.endsWith('/index.md') && file.status === 'added')
   const schema = files.some(file => file.path === 'SCHEMA.md')
   const published = options.published ?? 0
 

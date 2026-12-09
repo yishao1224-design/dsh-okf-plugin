@@ -116,7 +116,7 @@ try {
   result = run(['index'], kb)
   const folderIndex = readFileSync(join(kb, 'parts', 'index.md'), 'utf8')
   const rootIndex = readFileSync(join(kb, 'index.md'), 'utf8')
-  check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('* [Parts](parts/) - the parts of a widget') && rootIndex.includes('(parts/gadget.md)') && !existsSync(join(kb, 'sources', 'index.md')), `each folder gets an index.md, the root lists it: ${rootIndex}\n${folderIndex}`)
+  check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('# Folders\n\n* [Parts](parts/) - the parts of a widget\n* [Sources](sources/)') && !rootIndex.includes('gadget.md') && rootIndex.includes('(widget.md)') && readFileSync(join(kb, 'sources', 'index.md'), 'utf8').includes('(2026-12-09-note.md)'), `each index lists only its own folder; the root links the folder indexes: ${rootIndex}\n${folderIndex}`)
   result = run(['lint', ...pythonOk ? ['--official', '--validator', validator] : []], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle with a topic folder lints clean ${result.out}`)
   writeFileSync(join(kb, 'parts', 'index.md'), '---\ntitle: x\n---\n# Parts\n')

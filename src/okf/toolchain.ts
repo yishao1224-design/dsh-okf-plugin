@@ -624,16 +624,16 @@ function folderTitle(segment: string): string {
 /**
  * Regenerate the bundle's index files from the tree and the frontmatter.
  *
- * The root `index.md` lists every page: those at the root first, then one
- * section per top-level folder (its folder index first), then `sources/` and
- * `archive/`. Its frontmatter is kept (SPEC §8.1), with `okf_version` set to
- * the current version; `title` and `description` are filled in only when
- * given and absent. Every other folder that holds pages (not `sources/`) gets
- * its own `index.md` without frontmatter (SPEC §8), listing its pages and its
- * subfolders, for progressive disclosure.
+ * Every index lists only its own folder (SPEC §8, progressive disclosure):
+ * the pages and kept-as-is files in it, then its subfolders, each linked to
+ * its own `index.md`. The root `index.md` keeps its frontmatter (SPEC §8.1),
+ * with `okf_version` set to the current version; `title` and `description`
+ * are filled in only when given and absent. Every other folder that holds
+ * pages or files (`sources/` and `archive/` included) gets an `index.md`
+ * without frontmatter.
  * @param root - the bundle root.
  * @param meta - bundle metadata to add when the index has none.
- * @returns how many entries the root index lists.
+ * @returns how many entries the root index lists (pages and folders).
  */
 export function writeIndex(root: string, meta: { readonly title?: string, readonly description?: string } = {}): number {
   const pages = conceptFiles(root).map(path => load(root, path)).filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '') !== '')
@@ -653,14 +653,14 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
   }
   const dirOf = (page: Page): string => posix.dirname(relOf(page.path)).replace(/^\.$/, '')
 
-  // Root index: every page, grouped by top-level folder.
-  const sections = new Map<string, string[]>()
-  const add = (section: string, line: string): void => { sections.set(section, [...sections.get(section) ?? [], line]) }
-  for (const page of pages) {
-    const dir = dirOf(page)
-    add(dir === '' ? '_root' : dir.split('/')[0] ?? '_root', entry(page, ''))
+  // Every folder that holds pages or files, with its ancestors.
+  const dirs = new Set<string>()
+  const addDirs = (dir: string): void => {
+    const parts = dir.split('/').filter(Boolean)
+    for (let depth = 1; depth <= parts.length; depth += 1) dirs.add(parts.slice(0, depth).join('/'))
   }
-  // Source files kept as-is, titled by the first page that cites them.
+  for (const page of pages) addDirs(dirOf(page))
+  // Source files kept as-is, titled by the first page that cites them; listed in their folder's index.
   const titles = new Map<string, string>()
   for (const page of pages) {
     for (const source of sourceEntries(page.source)) {
@@ -668,11 +668,25 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
       if (target !== undefined && source.title !== undefined && !titles.has(target)) titles.set(target, source.title)
     }
   }
-  for (const path of sourceFiles(root)) {
+  const files = sourceFiles(root).map(path => ({ path, dir: posix.dirname(relOf(path)).replace(/^\.$/, '') }))
+  for (const file of files) addDirs(file.dir)
+  const fileEntry = (path: string, fromDir: string): string => {
     const name = path.split(sep).at(-1) ?? ''
     const kind = name.includes('.') ? (name.split('.').at(-1) ?? '').toUpperCase() : 'binary'
-    add('sources', `* [${titles.get(path) ?? name}](${encodeURI(relOf(path))}) - ${kind} file, ${humanSize(statSync(path).size)}, kept as-is`)
+    return `* [${titles.get(path) ?? name}](${encodeURI(posix.relative(fromDir === '' ? '.' : fromDir, relOf(path)))}) - ${kind} file, ${humanSize(statSync(path).size)}, kept as-is`
   }
+  /** One folder's listing: its own pages and files, then its subfolders (SPEC §8: progressive disclosure). */
+  const listing = (dir: string): { entries: string[], subs: string[] } => ({
+    entries: [
+      ...pages.filter(page => dirOf(page) === dir).map(page => entry(page, dir)).sort(),
+      ...files.filter(file => file.dir === dir).map(file => fileEntry(file.path, dir)).sort(),
+    ],
+    subs: [...dirs].filter(other => posix.dirname(other).replace(/^\.$/, '') === dir)
+      .sort((x, y) => Number(SECTION_LAST.includes(x)) - Number(SECTION_LAST.includes(y)) || x.localeCompare(y))
+      .map(other => folderEntry(other, dir)),
+  })
+
+  // The root index: the pages at the root, then the folders, each with its own index.md.
   const indexPath = join(root, 'index.md')
   const existing = splitPage(read(indexPath) ?? '')
   const block = existing?.block ?? []
@@ -680,32 +694,17 @@ export function writeIndex(root: string, meta: { readonly title?: string, readon
   if (meta.title !== undefined && keyLines(block, 'title') === undefined) values.title = [`title: ${JSON.stringify(meta.title)}`]
   if (meta.description !== undefined && keyLines(block, 'description') === undefined) values.description = [`description: ${JSON.stringify(meta.description)}`]
   const front = setKeys(block, values)
-  const lines = ['# Bundle Index', '']
-  let total = 0
-  for (const entries of sections.values()) total += entries.length
-  lines.push(...(sections.get('_root') ?? []).sort())
-  sections.delete('_root')
-  const order = [...[...sections.keys()].filter(key => !SECTION_LAST.includes(key)).sort(), ...SECTION_LAST]
-  for (const section of order) {
-    const entries = sections.get(section)
-    if (entries === undefined) continue
-    const head = SECTION_LAST.includes(section) ? [] : [folderEntry(section, '')]
-    lines.push('', `# ${folderTitle(section)}`, '', ...head, ...entries.sort())
-  }
+  const top = listing('')
+  const lines = ['# Bundle Index', '', ...top.entries]
+  if (top.subs.length > 0) lines.push(...top.entries.length > 0 ? [''] : [], '# Folders', '', ...top.subs)
   write(indexPath, joinPage({ block: front, body: `\n${lines.join('\n')}\n`, eol: '\n' }))
+  const total = top.entries.length + top.subs.length
 
-  // One index.md per folder that holds pages (sources/ is listed at the root only).
-  const dirs = new Set<string>()
-  for (const page of pages) {
-    const parts = dirOf(page).split('/').filter(Boolean)
-    if (parts[0] === 'sources') continue
-    for (let depth = 1; depth <= parts.length; depth += 1) dirs.add(parts.slice(0, depth).join('/'))
-  }
+  // Each folder's index.md, without frontmatter (SPEC §8).
   for (const dir of dirs) {
-    const own = pages.filter(page => dirOf(page) === dir).map(page => entry(page, dir)).sort()
-    const subs = [...dirs].filter(other => posix.dirname(other) === dir).sort().map(other => folderEntry(other, dir))
-    const body = [`# ${folderTitle(dir.split('/').at(-1) ?? dir)}`, '', ...own.length > 0 ? own : ['*(no pages directly in this folder)*']]
-    if (subs.length > 0) body.push('', '# Folders', '', ...subs)
+    const own = listing(dir)
+    const body = [`# ${folderTitle(dir.split('/').at(-1) ?? dir)}`, '', ...own.entries.length > 0 ? own.entries : ['*(nothing directly in this folder)*']]
+    if (own.subs.length > 0) body.push('', '# Folders', '', ...own.subs)
     const path = join(root, ...dir.split('/'), 'index.md')
     const next = `${body.join('\n')}\n`
     if (read(path) !== next) write(path, next)

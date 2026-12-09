@@ -223,7 +223,7 @@ check(pulls[0].labels.includes('wiki-auto-merge') && pulls[0].base === 'main' &&
 check(seen.filter(line => line.includes('/pulls')).every(line => line.endsWith('auth=yes')), 'GitHub calls carry the token')
 const log = readFileSync(join(ws, 'okf', 'payments', 'log.md'), 'utf8')
 check(log.includes('**Creation**: [Release Process](concepts/release-process.md) — Add the release process page'), `log line: ${log.slice(0, 300)}`)
-check(readFileSync(join(ws, 'okf', 'payments', 'index.md'), 'utf8').includes('concepts/release-process.md'), 'index.md lists the new page')
+check(readFileSync(join(ws, 'okf', 'payments', 'concepts', 'index.md'), 'utf8').includes('(release-process.md)') && readFileSync(join(ws, 'okf', 'payments', 'index.md'), 'utf8').includes('(concepts/)'), 'the folder index lists the new page, the root index the folder')
 check(git(origin, 'rev-parse', `refs/heads/${record.branch}`) === git(ws, 'rev-parse', 'HEAD'), 'the branch is pushed')
 check(git(ws, 'log', '-1', '--format=%B').includes(`Wiki-Workspace: ${record.id}`), 'the commit names its workspace')
 

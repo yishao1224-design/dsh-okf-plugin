@@ -239,7 +239,7 @@ Every task the plugin writes for a session (New project wiki, Initialize from co
 
 ### Folders
 
-OKF leaves the folder layout to the bundle (SPEC §3) and makes `index.md` optional in any folder (§8). Folders are for grouping by topic, never by type: the `type` field already says that. So a new bundle keeps its pages at the root, with `sources/` (raw captures) and `archive/` (retired pages) as the only fixed folders. Topic folders are listed in the bundle's `SCHEMA.md` under *Folders*; the owner decides them, an agent proposes one as a `SCHEMA.md` change (which always waits for a person) and never makes one up. `okf.js lint` warns about a page in an unlisted folder, and suggests topic folders once more than 20 pages sit at the root (for a code project, one per main module). `okf.js move` moves pages with their links, and `okf.js index` gives each folder its own `index.md`. Existing wikis laid out by type (`concepts/`, `entities/` …) keep working; their schema has no Folders list, so nothing is enforced until an agent reorganizes them in a Maintain round.
+OKF leaves the folder layout to the bundle (SPEC §3) and makes `index.md` optional in any folder (§8). Folders are for grouping by topic, never by type: the `type` field already says that. So a new bundle keeps its pages at the root, with `sources/` (raw captures) and `archive/` (retired pages) as the only fixed folders. Topic folders are listed in the bundle's `SCHEMA.md` under *Folders*; the owner decides them, an agent proposes one as a `SCHEMA.md` change (which always waits for a person) and never makes one up. `okf.js lint` warns about a page in an unlisted folder, and suggests topic folders once more than 20 pages sit at the root (for a code project, one per main module). `okf.js move` moves pages with their links, and `okf.js index` gives each folder its own `index.md`: the root one lists the root pages and the folders, each folder's lists what is in it (progressive disclosure, OKF §8). Publish turns a link to a folder into that folder's wiki page. Existing wikis laid out by type (`concepts/`, `entities/` …) keep working; their schema has no Folders list, so nothing is enforced until an agent reorganizes them in a Maintain round.
 
 ### The toolchain: `lib/okf.js`
 
@@ -249,7 +249,7 @@ OKF leaves the folder layout to the bundle (SPEC §3) and makes `index.md` optio
 |---|---|
 | `init [--name N] [--description D]` | Lay out a new bundle (SCHEMA.md, index.md, log.md, `sources/`); pages start at the root |
 | `lint [--official] [--python P] [--validator V]` | Project rules (frontmatter, status, deprecation, `stale_after`, sources and footnotes, tags, links, orphans, drift, index/log shape); `--official` adds the official `validate.py` findings (needs Python 3.9+ and PyYAML) |
-| `index` | Regenerate the root `index.md` (every page, by folder), keeping its frontmatter (`okf_version`, title, description, license), and one `index.md` without frontmatter per folder |
+| `index` | Regenerate the index files: each lists only its own folder (its pages and kept-as-is files, then its subfolders linked to their own `index.md`); the root one keeps its frontmatter (`okf_version`, title, description, license), the others have none |
 | `move FROM TO` | Move a page (`TO` ending in `/` keeps its name) and repoint every link and path field to it |
 | `links` | Expand `[[slug]]` shorthand to file-relative links |
 | `log "<Verb>: message"` | Add a dated `log.md` entry, newest first |

@@ -250,7 +250,7 @@ check(refunds.includes(`\n## Sources\n\n- \`rates\` [Refund rates workbook, shee
 check(refunds.includes(`![flow](${hubBlob}/sources/2026-11-25-refund-flow.png?raw=true)`), `an embedded source image loads its raw bytes: ${refunds}`)
 check(!published.pr.files.some(path => path.startsWith('published/') && /\.(xlsx|png)$/.test(path)), 'source files are not copied into the wiki')
 const landing = readFileSync(join(pub, 'Payments.md'), 'utf8')
-check(landing.startsWith('# Payments\n\nCard and wallet payments\n\nOwner: @alice · [Code repository](https://github.acme.com/pay/payments-service)') && landing.includes('](/Projects/Payments/Concepts/') && !/\]\(\/concepts\//.test(landing), `landing page: ${landing.slice(0, 900)}`)
+check(landing.startsWith('# Payments\n\nCard and wallet payments\n\nOwner: @alice · [Code repository](https://github.acme.com/pay/payments-service)') && landing.includes('[Concepts](/Projects/Payments/Concepts)') && !/\]\(\/concepts\//.test(landing), `landing page: ${landing.slice(0, 3000)}`)
 git(clone, 'fetch', '-q', 'origin')
 ci = checker(clone, `origin/${record.branch}`)
 check(ci.status === 1 && ci.stdout.includes('project wiki: payments') && ci.stdout.includes('published/Projects/Payments.md'), `check-pr maps the landing page: ${ci.status} ${ci.stdout} ${ci.stderr}`)
