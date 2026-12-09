@@ -207,6 +207,16 @@ export function affectedPages(pages: readonly { path: string, frontmatter: strin
   return out
 }
 
+/**
+ * The opening line of every task the plugin writes for a wiki session: which
+ * skill to work with and which rules apply, so the session does not have to guess.
+ * @param folder - the wiki folder (the OKF bundle).
+ * @returns the line.
+ */
+export function skillPreamble(folder: string): string {
+  return `Use the official \`okf-generate\` skill for this (load it first): write and change every page of \`${folder}/\` the way it says (OKF v0.3). On top of it, follow the hub's AGENTS.md (its writing, review and curation rules) and \`${folder}/SCHEMA.md\` (page types, tags, review cycle).`
+}
+
 /** What {@link syncPrompt} needs. */
 export interface SyncTask {
   readonly wikiName: string
@@ -240,6 +250,8 @@ export function syncPrompt(task: SyncTask): string {
   ]
   const label: Record<string, string> = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'type changed' }
   return [
+    skillPreamble(task.folder),
+    '',
     `Update the ${task.wikiName} project wiki (the OKF bundle \`${task.folder}/\`) for the code changes in ${task.url} from ${short(task.from)} to ${short(task.to)}.`,
     '',
     `The code is checked out read-only at \`${task.code}/\`, at ${short(task.to)}. See a change with \`git -C ${task.code} diff ${short(task.from)} ${short(task.to)} -- <path>\`, and the history with \`git -C ${task.code} log ${short(task.from)}..${short(task.to)}\`.`,
@@ -256,9 +268,9 @@ export function syncPrompt(task: SyncTask): string {
     ...list(task.affected, page => `- ${page.path}: ${page.cites.join(', ')}`),
     '',
     'Then:',
-    `- Update every page whose content no longer matches the code. Write as an unreviewed draft (status: draft, generated: { by: ${task.agent}, at: ${task.date} }); never write \`verified\`.`,
+    `- Update every page whose content no longer matches the code. Write as an unreviewed draft (status: draft, updated: ${task.date}, generated: { by: "${task.agent}", at: "<now as an RFC 3339 date-time>" }); never mark your own changes reviewed.`,
     `- Re-point the \`sources\` you re-read at the new commit (resource: ${task.resource}).`,
-    '- Add a page for a new module or concept no page covers. For something removed, mark its page deprecated with a `## Deprecation` section; do not delete it.',
+    '- Add a page for a new module or concept no page covers. For something removed, mark its page deprecated with a `## Deprecation` section (or `superseded_by` when another page replaces it); do not delete it.',
     '- Skip changes that do not change what the wiki says (tests, formatting, refactors with the same behaviour).',
     `- Capture a changed key file under \`${task.folder}/sources/\` as a new dated file only if a page needs it; never edit an existing capture.`,
     `- Add a log entry, run \`node scripts/okf.js links --bundle ${task.folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,

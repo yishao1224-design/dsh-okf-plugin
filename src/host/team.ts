@@ -55,7 +55,7 @@ import type { ChecksState, PullRequest, PullSummary } from './github.ts'
 import { AzureDevOps } from './azure.ts'
 import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
-import { addLogCommit, addLogLine, affectedPages, citedCommit, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
+import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
 import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
 import { appendLog, expandLinks, formatLint, initBundle, lint as lintBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
@@ -1039,6 +1039,8 @@ export function openTeam(options: TeamOptions): Team {
     const folder = record.wiki
     const resource = sourceTemplate(url, commit)
     const prompt = [
+      skillPreamble(folder),
+      '',
       `Initialize the ${record.wikiName} project wiki (the OKF bundle \`${folder}/\`) from the project's code.`,
       '',
       `The code is checked out read-only at \`${rel}/\` (${url} at ${commit.slice(0, 10)}). Read it through before writing:`,
@@ -1356,9 +1358,9 @@ export function openTeam(options: TeamOptions): Team {
     }
     const { skill, copied, ...opened } = answer
     // No pull request yet: like any round, the person presses Open pull request when the wiki is ready.
-    if (skill === undefined) return { ...opened, ...init }
+    // The prompt names okf-generate either way: as a slash command when DSH can see it, in words when not.
     const prompt = wikiSetupPrompt(skill, opened.record, copied, init.initialize?.prompt)
-    return { ...opened, ...init, setup: { skill, prompt } }
+    return { ...opened, ...init, setup: { skill: skill ?? 'okf-generate', prompt } }
   }
 
   /**
@@ -1369,14 +1371,14 @@ export function openTeam(options: TeamOptions): Team {
    * @param code - the Initialize-from-code task to continue with, if any.
    * @returns the prompt.
    */
-  const wikiSetupPrompt = (skill: string, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
-    `/${skill} The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; SCHEMA.md, index.md and log.md are laid out. Follow the hub's AGENTS.md and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
+  const wikiSetupPrompt = (skill: string | undefined, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
+    `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; the plugin laid it out with \`node ${options.okfScript} init\` (SCHEMA.md, index.md, log.md and the type folders), so do not run init again. Follow the hub's AGENTS.md (writing, review and curation rules) and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
     copied === undefined
       ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Ask me what the project covers if you cannot tell.'
       : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types and tags, and only rewrite the Domain for this project.`,
     ...code === undefined
       ? ['When the schema is ready, tell me; I will press Open pull request.']
-      : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code],
+      : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
   ].join('\n')
 
   /** The hub's tooling: the single files Set up the hub writes (toolchain, official skills, checker, workflows). */
@@ -1424,11 +1426,16 @@ export function openTeam(options: TeamOptions): Team {
       await rm(target, { force: true })
       migrated = true
     }
-    if (migrated && options.hubTemplate !== undefined) {
+    // The rules above the project registry are the plugin's: they travel with a toolchain update.
+    if ((refresh || migrated) && options.hubTemplate !== undefined) {
       const agents = join(repo, 'AGENTS.md')
       const current = await readFile(agents, 'utf8').catch(() => undefined)
       const template = await readFile(join(options.hubTemplate.dir, 'AGENTS.md'), 'utf8').catch(() => undefined)
-      if (current !== undefined && template !== undefined) await writeFile(agents, withAgentRules(current, template))
+      const next = current === undefined || template === undefined ? undefined : withAgentRules(current, template)
+      if (next !== undefined && next !== current) {
+        await writeFile(agents, next)
+        changed = true
+      }
     }
     return { changed: changed || migrated, migrated }
   }

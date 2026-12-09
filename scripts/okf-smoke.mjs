@@ -40,7 +40,7 @@ const pythonOk = spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' 
 
 try {
   const version = run(['version'])
-  check(version.status === 0 && /^okf\.js \d{4}\.\d{2}\.\d{2} \(OKF 0\.3\)/.test(version.out), `version ${version.out}`)
+  check(version.status === 0 && /^okf\.js \d{4}\.\d{2}\.\d{2}(\.\d+)? \(OKF 0\.3\)/.test(version.out), `version ${version.out}`)
   check(readFileSync(okf, 'utf8').includes('// okf.js TOOLCHAIN_VERSION = '), 'lib/okf.js carries its version banner')
 
   // init lays out a clean v0.3 bundle.
