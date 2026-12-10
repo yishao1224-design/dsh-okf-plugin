@@ -148,6 +148,13 @@ export interface AddLocalRequest {
    * instead of refusing it. Default false.
    */
   readonly initialize?: boolean
+  /**
+   * With `initialize`: make (or add) the knowledge base in this subfolder of
+   * `path` instead, e.g. `wiki` inside a code project. A subfolder that already
+   * holds a bundle is just added; one holding other files is refused. Inside a
+   * git repository it gets no repository of its own: it is versioned with the project.
+   */
+  readonly subfolder?: string
 }
 
 /** What add-local answers. */
@@ -166,8 +173,10 @@ export interface AddLocalAnswer {
     readonly setup: 'skill' | 'toolchain' | 'skeleton'
     /** Text to prefill the new session's composer with (the setup skill's `/name` invocation). */
     readonly prompt?: string
-    /** False when git was unavailable, so the folder is not a repository yet. */
+    /** Always false: no `git init` runs any more (kept for older clients). */
     readonly gitInit: boolean
+    /** True when the bundle was made in a subfolder of the chosen folder; `workspace` is then the project. */
+    readonly nested?: boolean
   }
 }
 

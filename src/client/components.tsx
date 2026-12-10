@@ -290,6 +290,8 @@ function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T
   // What the folder dialog found in the chosen folder; cleared when the path is typed.
   const [picked, setPicked] = useState<PickFolderAnswer['kind']>(undefined)
   const [picking, setPicking] = useState(false)
+  // A folder with files but no bundle (a code project): the knowledge base goes in this subfolder of it.
+  const [subfolder, setSubfolder] = useState('wiki')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiFailure | Error | undefined>(undefined)
 
@@ -300,11 +302,20 @@ function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T
       ? store.fetchBundle({ url, ...ref.trim() === '' ? {} : { ref: ref.trim() }, ...(override ?? path).trim() === '' ? {} : { path: (override ?? path).trim() }, ...id.trim() === '' ? {} : { id: id.trim() } })
       // An empty folder becomes a new knowledge base, then opens as its editing workspace
       // (with the okf-generate skill prefilled in the composer when DSH has that skill).
-      : store.addLocal(override ?? local, id.trim() === '' ? undefined : id.trim(), true).then(async (answer) => {
+      // A project folder (files, no bundle) gets the new knowledge base in a subfolder of it.
+      : store.addLocal(override ?? local, id.trim() === '' ? undefined : id.trim(), true, override === undefined && picked === 'other' ? subfolder.trim() : undefined).then(async (answer) => {
           if (answer.created !== undefined) await store.editAsWorkspace(answer.entry.id, answer.created.prompt).catch(() => undefined)
           return answer.entry
         })
-    work.then((entry) => { setBusy(false); onDone(entry) }, (failure: unknown) => { setBusy(false); setError(failure as Error) })
+    work.then((entry) => { setBusy(false); onDone(entry) }, (failure: unknown) => {
+      setBusy(false)
+      // A typed path to a project folder: offer the subfolder instead of only refusing.
+      if (tab === 'local' && picked !== 'other' && failure instanceof ApiFailure && failure.code === 'no-bundle') {
+        setPicked('other')
+        return
+      }
+      setError(failure as Error)
+    })
   }
   const browse = (): void => {
     setPicking(true)
@@ -319,7 +330,7 @@ function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T
   const candidates = error instanceof ApiFailure && error.code === 'many-bundles'
     ? ((error.detail as { candidates?: unknown } | undefined)?.candidates as string[] | undefined) ?? []
     : []
-  const canSubmit = !busy && !picking && (tab === 'git' ? url.trim() !== '' : local.trim() !== '')
+  const canSubmit = !busy && !picking && (tab === 'git' ? url.trim() !== '' : local.trim() !== '' && (picked !== 'other' || subfolder.trim() !== ''))
 
   return (
     <form style={st('form')} onSubmit={(event) => { event.preventDefault(); if (canSubmit) submit() }}>
@@ -347,12 +358,19 @@ function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T
                 <Button disabled={busy || picking} title={t('add.browseHint')} onClick={browse}>{picking ? t('add.browsing') : t('add.browse')}</Button>
               </div>
               <p style={st('note')}>{picked === 'empty' ? t('add.emptyPicked') : picked === 'other' ? t('add.otherPicked') : t('add.localHint')}</p>
+              {picked === 'other' && (
+                <>
+                  <label style={st('label')} htmlFor="okf-subfolder">{t('add.subfolder')}</label>
+                  <input id="okf-subfolder" style={st('input')} value={subfolder} onChange={(event) => { setSubfolder(event.target.value) }} placeholder="wiki" spellCheck={false} />
+                  <p style={st('note')}>{t('add.subfolderHint', { path: `${local.trim().replace(/[\\/]+$/, '')}${local.includes('/') && !local.includes('\\') ? '/' : '\\'}${subfolder.trim() || 'wiki'}` })}</p>
+                </>
+              )}
             </>
           )}
       <label style={st('label')} htmlFor="okf-id">{t('add.id')}</label>
       <input id="okf-id" style={st('input')} value={id} onChange={(event) => { setId(event.target.value) }} spellCheck={false} />
       <div style={{ ...st('row'), marginTop: 10 }}>
-        <Button type="submit" variant="primary" disabled={!canSubmit}>{busy ? (tab === 'git' ? t('add.busy') : t('add.busyLocal')) : tab === 'git' ? t('add.submit') : picked === 'empty' ? t('add.submitCreate') : t('add.submitLocal')}</Button>
+        <Button type="submit" variant="primary" disabled={!canSubmit}>{busy ? (tab === 'git' ? t('add.busy') : t('add.busyLocal')) : tab === 'git' ? t('add.submit') : picked === 'empty' ? t('add.submitCreate') : picked === 'other' ? t('add.submitSubfolder') : t('add.submitLocal')}</Button>
         <Button onClick={() => { onDone() }} disabled={busy}>{t('add.cancel')}</Button>
       </div>
       {error !== undefined && <div style={st('error')}>{error.message}</div>}

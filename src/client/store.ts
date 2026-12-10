@@ -205,9 +205,10 @@ export interface OkfStore {
   fetchBundle(request: FetchRequest): Promise<LibraryEntry>
   /**
    * Add a local folder. With `initialize`, an empty folder becomes a new
-   * knowledge base first (the answer's `created` is then set).
+   * knowledge base first (the answer's `created` is then set); with a
+   * `subfolder` too, the knowledge base is made (or found) in that subfolder.
    */
-  addLocal(path: string, id?: string, initialize?: boolean): Promise<AddLocalAnswer>
+  addLocal(path: string, id?: string, initialize?: boolean, subfolder?: string): Promise<AddLocalAnswer>
   /** Open the system folder dialog on the Host's machine. */
   pickFolder(start?: string): Promise<PickFolderAnswer>
   /** Open a bundle file (a workbook, PDF, image kept under sources/) with its default app on the Host's machine. */
@@ -470,8 +471,8 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       await refreshLibrary()
       return answer.entry
     },
-    async addLocal(path, id, initialize = false) {
-      const answer = await call<AddLocalAnswer>(fetcher, ROUTES.addLocal, { method: 'POST', body: { path, ...id === undefined ? {} : { id }, ...initialize ? { initialize: true } : {} }, ...initialize ? { timeoutMs: GIT_TIMEOUT_MS } : {} })
+    async addLocal(path, id, initialize = false, subfolder) {
+      const answer = await call<AddLocalAnswer>(fetcher, ROUTES.addLocal, { method: 'POST', body: { path, ...id === undefined ? {} : { id }, ...initialize ? { initialize: true } : {}, ...initialize && subfolder !== undefined ? { subfolder } : {} }, ...initialize ? { timeoutMs: GIT_TIMEOUT_MS } : {} })
       await refreshLibrary()
       return answer
     },
