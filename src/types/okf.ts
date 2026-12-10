@@ -504,8 +504,25 @@ export interface MaintainAnswer {
    * new session.
    */
   readonly setup?: { readonly skill: string, readonly prompt: string }
+  /** New project wiki from a local knowledge base: what was moved in. */
+  readonly imported?: ImportSummary
   readonly pr?: OpenPrAnswer
   readonly prError?: string
+}
+
+/** What moving a local knowledge base into a new project wiki did. */
+export interface ImportSummary {
+  /** The local bundle root it was copied from (left as it is). */
+  readonly from: string
+  /** The local knowledge base's Library name. */
+  readonly name: string
+  /** Files copied. */
+  readonly files: number
+  /** Files `migrate` changed. */
+  readonly migrated: number
+  /** Lint findings in the new project wiki after the import. */
+  readonly errors: number
+  readonly warnings: number
 }
 
 /** What Mark reviewed did. */

@@ -390,6 +390,39 @@ git(clone, 'fetch', '-q', 'origin')
 ci = checker(clone, `origin/${created.record.branch}`)
 check(ci.status === 1 && ci.stdout.includes('project wiki: settlement') && ci.stdout.includes('AGENTS.md'), `check-pr new project: ${ci.status} ${ci.stdout} ${ci.stderr}`)
 
+// New project wiki from a local knowledge base: the bundle is moved in whole, migrated, and the local folder stays as it is.
+{
+  const localKb = join(work, 'local-kb')
+  mkdirSync(localKb, { recursive: true })
+  const added = must(await api('/api/okf/add-local', { method: 'POST', body: { path: localKb, name: 'My Notes', initialize: true } }), 'a local knowledge base')
+  const kbRoot = added.entry.root
+  writeFileSync(join(kbRoot, 'retries.md'), ['---', 'type: Concept', 'title: Retries', 'description: How failed payouts are retried.', 'status: stable', 'lifecycle: active', `updated: ${today}`, 'stale_after: 2099-01-01', 'tags: []', '---', '', '# Retries', '', 'Three tries, then a person looks.', ''].join('\n'))
+  mkdirSync(join(kbRoot, 'scripts'), { recursive: true })
+  writeFileSync(join(kbRoot, 'scripts', 'okf.js'), '// a tool, not a page\n')
+  const notImportable = await api('/api/okf/team/create', { method: 'POST', body: { name: 'Nope', template: 'import:no-such-entry' } })
+  check(notImportable.status === 404, `an unknown Library entry is refused: ${JSON.stringify(notImportable.body)}`)
+  const teamEntry = (must(await api('/api/okf/library'), 'library').entries ?? []).find(entry => entry.team !== undefined)
+  if (teamEntry !== undefined) {
+    const refused = await api('/api/okf/team/create', { method: 'POST', body: { name: 'Nope', template: `import:${teamEntry.id}` } })
+    check(refused.status === 409, `a Team Wiki workspace entry is not importable: ${JSON.stringify(refused.body)}`)
+  }
+  const moved = must(await api('/api/okf/team/create', { method: 'POST', body: { name: 'Payouts', template: `import:${added.entry.id}`, repo: 'https://github.acme.com/pay/payouts', owner: '@dave' } }), 'import a local knowledge base')
+  const target = join(moved.workspace, 'payouts')
+  check(moved.imported?.name === 'My Notes' && moved.imported.files >= 3 && moved.imported.migrated >= 1 && moved.imported.errors === 0, `import summary: ${JSON.stringify(moved.imported)}`)
+  check(existsSync(join(target, 'retries.md')) && !existsSync(join(target, 'scripts')) && !existsSync(join(target, 'AGENTS.md')), 'pages move in; tools and the local AGENTS.md do not')
+  const page = readFileSync(join(target, 'retries.md'), 'utf8')
+  check(!page.includes('lifecycle:') && page.includes('status: stable'), `migrate folds the legacy key: ${page}`)
+  const schema = readFileSync(join(target, 'SCHEMA.md'), 'utf8')
+  check(schema.includes('wiki_name: "Payouts"'), `SCHEMA.md names the wiki: ${schema.slice(0, 400)}`)
+  check(readFileSync(join(target, 'log.md'), 'utf8').includes('**Import**: Moved in from the local knowledge base My Notes'), 'the import is logged')
+  check(readFileSync(join(target, 'index.md'), 'utf8').includes('retries.md'), 'index.md lists the moved pages')
+  const hubAgents = readFileSync(join(moved.workspace, 'AGENTS.md'), 'utf8')
+  check(hubAgents.includes('| Payouts | https://github.acme.com/pay/payouts |') && hubAgents.includes('`payouts/`'), `registry row for the moved wiki: ${hubAgents}`)
+  check(moved.setup?.prompt.includes('moved in from the local knowledge base "My Notes"') && moved.setup.prompt.includes('lint --bundle payouts'), `import prompt: ${moved.setup?.prompt}`)
+  check(existsSync(join(kbRoot, 'retries.md')) && readFileSync(join(kbRoot, 'retries.md'), 'utf8').includes('lifecycle: active'), 'the local folder is left as it is')
+  must(await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'payouts', force: true } }), 'discard the import round')
+}
+
 // A setup pull request that failed to open (say, no token yet) can be opened later from its card.
 failPulls = true
 const shadow = await createWiki({ name: 'Shadow' }, 'create without a pull request')
