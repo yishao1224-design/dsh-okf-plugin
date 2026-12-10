@@ -419,6 +419,13 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
       return json(await team.discard(required(record, 'folder'), record.force === true))
     }),
   },
+  [ROUTES.teamReset]: {
+    methods: ['POST'],
+    handle: route(['POST'], async (request, { team }) => {
+      const record = await body(request)
+      return json(await team.reset({ force: record.force === true, closePulls: record.closePulls === true }))
+    }),
+  },
   [ROUTES.teamPublish]: {
     methods: ['POST'],
     handle: route(['POST'], async (request, { team }) => {

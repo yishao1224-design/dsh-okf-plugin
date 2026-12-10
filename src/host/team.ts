@@ -61,7 +61,7 @@ import { run } from './run.ts'
 import { appendLog, expandLinks, formatLint, initBundle, lint as lintBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
 import type {
-  ChangedPage, ChangesAnswer, DiscardAnswer, GitProvider, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
+  ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
   PullsAnswer, PullView, TeamConfig, TeamStatus, WikiDetail, WikiPage, WikiStats,
 } from '../types/okf.ts'
 
@@ -182,6 +182,8 @@ export interface Team {
   wikiAt(path: string): Promise<string | undefined>
   /** Discard a project wiki's open round (testing; needs team.allowDelete). */
   discard(folder: string, force: boolean): Promise<DiscardAnswer>
+  /** Delete all local Team Wiki state (testing; needs team.allowDelete); the hub is untouched unless closePulls. */
+  reset(request: { force: boolean, closePulls: boolean }): Promise<ResetAnswer>
 }
 
 /** A project as the registry (or a folder scan) names it. */
@@ -1216,29 +1218,7 @@ export function openTeam(options: TeamOptions): Team {
       if (dirty > 0 || unpushed > 0) throw new LibraryError('unsaved', `${record.workspace} has ${String(dirty)} uncommitted change(s) and ${String(unpushed)} unpushed commit(s). Discarding deletes them.`, 409, { dirty, unpushed })
     }
     const notes: string[] = []
-    let prClosed = false
-    const host = pullHost(team)
-    if (record.pr !== undefined) {
-      if (host === undefined) notes.push(`pull request #${String(record.pr.number)} was left open: no ${team.provider} API for this hub`)
-      else {
-        try {
-          if (await host.pullState(record.pr.number) === 'open') await host.closePull(record.pr.number)
-          prClosed = true
-        } catch (error) {
-          notes.push(`pull request #${String(record.pr.number)} could not be closed: ${(error as Error).message}`)
-        }
-      }
-    }
-    let branchDeleted = false
-    try {
-      const listed = await git(here ? record.workspace : workDir, ['ls-remote', '--heads', team.url, record.branch], tokenFor(team.provider))
-      if (listed.trim() !== '') {
-        await git(here ? record.workspace : workDir, ['push', '--quiet', team.url, '--delete', record.branch], tokenFor(team.provider))
-        branchDeleted = true
-      }
-    } catch (error) {
-      notes.push(`branch ${record.branch} could not be deleted on the remote: ${(error as Error).message}`)
-    }
+    const { prClosed, branchDeleted } = await closeRemote(team, record, here, notes)
     await options.library.remove(record.entryId, false).catch(() => undefined)
     let folderRemoved = !(await exists(record.workspace))
     if (!folderRemoved) {
@@ -1256,6 +1236,114 @@ export function openTeam(options: TeamOptions): Team {
     await save(data)
     pullsCache = undefined
     return { folder, ...record.pr === undefined ? {} : { pr: record.pr.number }, prClosed, branchDeleted, folderRemoved, notes }
+  })
+
+  /**
+   * Close a round's pull request (if still open) and delete its branch on the
+   * remote. What fails goes into `notes`; nothing throws.
+   */
+  const closeRemote = async (team: TeamConfig, record: MaintainRecord, here: boolean, notes: string[]): Promise<{ prClosed: boolean, branchDeleted: boolean }> => {
+    let prClosed = false
+    const host = pullHost(team)
+    if (record.pr !== undefined) {
+      if (host === undefined) notes.push(`pull request #${String(record.pr.number)} was left open: no ${team.provider} API for this hub`)
+      else {
+        try {
+          if (await host.pullState(record.pr.number) === 'open') await host.closePull(record.pr.number)
+          prClosed = true
+        } catch (error) {
+          notes.push(`pull request #${String(record.pr.number)} could not be closed: ${(error as Error).message}`)
+        }
+      }
+    }
+    let branchDeleted = false
+    const cwd = here ? record.workspace : (await exists(join(mainDir, '.git'))) ? mainDir : options.dir
+    try {
+      await mkdir(cwd, { recursive: true })
+      const listed = await git(cwd, ['ls-remote', '--heads', team.url, record.branch], tokenFor(team.provider))
+      if (listed.trim() !== '') {
+        await git(cwd, ['push', '--quiet', team.url, '--delete', record.branch], tokenFor(team.provider))
+        branchDeleted = true
+      }
+    } catch (error) {
+      notes.push(`branch ${record.branch} could not be deleted on the remote: ${(error as Error).message}`)
+    }
+    return { prClosed, branchDeleted }
+  }
+
+  /** Uncommitted changes and unpushed commits in a round's folder (0, 0 when it is gone). */
+  const unsavedIn = async (workspace: string): Promise<{ dirty: number, unpushed: number }> => {
+    if (!(await exists(join(workspace, '.git')))) return { dirty: 0, unpushed: 0 }
+    const dirty = (await git(workspace, ['status', '--porcelain']).catch(() => '')).split('\n').filter(Boolean).length
+    const unpushed = (await git(workspace, ['log', '--oneline', '--branches', '--not', '--remotes']).catch(() => '')).split('\n').filter(Boolean).length
+    return { dirty, unpushed }
+  }
+
+  /**
+   * Delete the whole local Team Wiki, for testing: every round's folder, the
+   * `main/` checkout, the library entries they back and team.json, so the page
+   * is back to Connect a repository. The hub repository is never touched,
+   * except that with `closePulls` each open round's pull request is closed
+   * and its branch deleted (as Discard local round does). Refused unless
+   * `team.allowDelete` is set, and, without `force`, while any round holds
+   * uncommitted or unpushed work (409 `unsaved`).
+   */
+  const resetAll = (request: { force: boolean, closePulls: boolean }): Promise<ResetAnswer> => serial(async () => {
+    if (options.allowDiscard !== true) throw new LibraryError('not-allowed', 'Delete local team wiki is turned off. Set team.allowDelete: true in the plugin config to use it (meant for testing).', 403)
+    const data = await load()
+    const open = data.maintains.filter(record => record.closed === undefined)
+    if (!request.force) {
+      const unsaved: { folder: string, dirty: number, unpushed: number }[] = []
+      for (const record of open) {
+        const found = await unsavedIn(record.workspace)
+        if (found.dirty > 0 || found.unpushed > 0) unsaved.push({ folder: record.wiki, ...found })
+      }
+      if (unsaved.length > 0) {
+        const list = unsaved.map(item => `${item.folder} (${String(item.dirty)} uncommitted, ${String(item.unpushed)} unpushed)`).join(', ')
+        throw new LibraryError('unsaved', `Unsaved work in ${list}. Deleting the local team wiki deletes it.`, 409, { unsaved })
+      }
+    }
+    const notes: string[] = []
+    let pullsClosed = 0
+    let branchesDeleted = 0
+    if (request.closePulls && data.team !== undefined) {
+      for (const record of open) {
+        const done = await closeRemote(data.team, record, await exists(join(record.workspace, '.git')), notes)
+        if (done.prClosed) pullsClosed += 1
+        if (done.branchDeleted) branchesDeleted += 1
+      }
+    }
+    // Library entries for the rounds and for the read-only main/ checkouts.
+    const inside = fold(canonical(options.dir)) + sep
+    for (const entry of await options.library.list().catch(() => [])) {
+      const mine = data.maintains.some(record => record.entryId === entry.id) || (entry.teamWiki !== undefined && fold(canonical(entry.root)).startsWith(inside))
+      if (mine) await options.library.remove(entry.id, false).catch(() => undefined)
+    }
+    // Everything under the team folder except team.json; team.json goes last.
+    const left: string[] = []
+    const children = await readdir(options.dir).catch(() => [] as string[])
+    const targets = [
+      ...children.filter(name => name !== 'team.json' && name !== 'work').map(name => join(options.dir, name)),
+      ...(await readdir(workDir).catch(() => [] as string[])).map(name => join(workDir, name)),
+    ]
+    for (const target of targets) {
+      if (!(await exists(target))) continue
+      // A folder a session or an editor still has open cannot go on Windows: try a rename first, which fails fast and keeps it whole.
+      const aside = `${target}-deleted-${stamp()}`
+      const moved = await renameUnlessLocked(target, aside).catch(() => false)
+      if (!moved) {
+        left.push(target)
+        continue
+      }
+      await rm(aside, { recursive: true, force: true }).catch(() => undefined)
+      if (await exists(aside)) left.push(aside)
+    }
+    await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
+    await rm(file, { force: true })
+    statsCache.clear()
+    pullsCache = undefined
+    if (left.length > 0) notes.push(`Still in use (a DSH session, editor or terminal), so not deleted: ${left.join(', ')}. Close it and delete it by hand.`)
+    return { rounds: open.length, pullsClosed, branchesDeleted, removed: left.length === 0, left, notes }
   })
 
   /** A project wiki's one maintenance folder, reused round after round: `work/<folder>`. */
@@ -1910,7 +1998,7 @@ export function openTeam(options: TeamOptions): Team {
     return undefined
   }
 
-  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, attach, publish, setupHub, initialize, sync, review, wikiAt, discard }
+  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, attach, publish, setupHub, initialize, sync, review, wikiAt, discard, reset: resetAll }
 }
 
 /**

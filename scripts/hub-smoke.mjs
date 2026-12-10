@@ -590,6 +590,35 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   }
 }
 
+// ── Delete local team wiki (testing): unsaved work asks first; the hub is untouched unless asked to close pull requests ──
+{
+  const teamDir = join(libraryDir, 'team')
+  const openRound = async () => {
+    const round = must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'glossary' } }), 'a round to delete')
+    writeFileSync(join(round.workspace, 'glossary', 'concepts', `reset-${round.record.id}.md`), '---\ntype: Concept\ntitle: Reset\ndescription: A page.\nstatus: draft\nupdated: 2026-12-10\n---\n\n# Reset\n')
+    const opened = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: round.record.id } }), 'open-pr before delete')
+    return { round, number: opened.pr?.number }
+  }
+  const first = await openRound()
+  writeFileSync(join(first.round.workspace, 'unsaved.md'), 'unsaved\n')
+  let reset = await api('/api/okf/team/reset', { method: 'POST', body: {} })
+  check(reset.status === 409 && reset.body.error.code === 'unsaved' && reset.body.error.message.includes('glossary') && existsSync(join(teamDir, 'team.json')), `delete with unsaved work asks first: ${JSON.stringify(reset.body)}`)
+  reset = must(await api('/api/okf/team/reset', { method: 'POST', body: { force: true } }), 'delete local team wiki')
+  check(reset.rounds >= 1 && reset.pullsClosed === 0 && reset.branchesDeleted === 0 && reset.removed && reset.notes.length === 0, `delete answer: ${JSON.stringify(reset)}`)
+  check(!existsSync(join(teamDir, 'team.json')) && !existsSync(join(teamDir, 'main')) && !existsSync(join(teamDir, 'work')) && readdirSync(teamDir).length === 0, `the team folder is empty: ${existsSync(teamDir) ? readdirSync(teamDir).join(', ') : ''}`)
+  check(pulls.find(pull => pull.number === first.number)?.state === 'open' && git(plainOrigin, 'branch', '--list', first.round.record.branch).trim() !== '', 'without closePulls the pull request and its branch stay on the hub')
+  status = must(await api('/api/okf/team'), 'status after delete')
+  check(status.team === undefined && status.maintains.length === 0 && status.wikis.length === 0, `the page is back to Connect: ${JSON.stringify(status)}`)
+  const entries = must(await api('/api/okf/library'), 'library after delete')
+  const list = Array.isArray(entries) ? entries : entries.entries ?? []
+  check(!list.some(entry => entry.teamWiki !== undefined || String(entry.id).startsWith('team-')), `team library entries are gone: ${JSON.stringify(list.map(entry => entry.id))}`)
+  // Connect again and delete with closePulls: the open round's pull request is closed and its branch deleted.
+  must(await api('/api/okf/team/connect', { method: 'POST', body: { url: 'https://github.acme.com/acme/plain', ref: 'main' } }), 'connect again after delete')
+  const second = await openRound()
+  reset = must(await api('/api/okf/team/reset', { method: 'POST', body: { closePulls: true } }), 'delete and close pull requests')
+  check(reset.rounds === 1 && reset.pullsClosed === 1 && reset.branchesDeleted === 1 && reset.removed && pulls.find(pull => pull.number === second.number)?.state === 'closed' && git(plainOrigin, 'branch', '--list', second.round.record.branch).trim() === '' && git(plainOrigin, 'rev-parse', 'main') !== '', `closePulls closes the pull request and deletes the branch, main stays: ${JSON.stringify(reset)}`)
+}
+
 server.close()
 rmSync(work, { recursive: true, force: true })
 if (failures.length > 0) {

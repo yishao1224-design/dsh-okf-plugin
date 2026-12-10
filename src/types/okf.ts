@@ -236,6 +236,7 @@ export const ROUTES = {
   teamMaintain: `${API_BASE}/team/maintain`,
   teamPublish: `${API_BASE}/team/publish`,
   teamDiscard: `${API_BASE}/team/discard`,
+  teamReset: `${API_BASE}/team/reset`,
   teamSetup: `${API_BASE}/team/setup`,
   teamInitialize: `${API_BASE}/team/initialize`,
   teamSync: `${API_BASE}/team/sync`,
@@ -485,6 +486,21 @@ export interface DiscardAnswer {
   readonly branchDeleted: boolean
   /** The local maintenance folder was deleted. */
   readonly folderRemoved: boolean
+  /** What could not be done, in words. */
+  readonly notes: readonly string[]
+}
+
+/** What Delete local team wiki did. */
+export interface ResetAnswer {
+  /** Open rounds whose local folders were deleted. */
+  readonly rounds: number
+  /** Pull requests closed (only when asked to close them). */
+  readonly pullsClosed: number
+  /** Round branches deleted on the remote (only when asked). */
+  readonly branchesDeleted: number
+  /** Every local folder went; else `left` names what is still in use. */
+  readonly removed: boolean
+  readonly left: readonly string[]
   /** What could not be done, in words. */
   readonly notes: readonly string[]
 }
