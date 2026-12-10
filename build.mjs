@@ -109,6 +109,22 @@ await build({
   outputOptions: { banner: `#!/usr/bin/env node\n// okf.js TOOLCHAIN_VERSION = "${toolchainVersion}" (OKF toolchain of @local/dsh-okf; generated, do not edit)` },
 })
 
+// The team wiki's MCP server: one file, Node built-ins only, run by the
+// Cloud Run image in deploy/cloudrun-mcp/ or locally over stdio.
+await build({
+  cwd: root,
+  entry: { 'wiki-mcp': 'src/mcp/server.ts' },
+  outDir: 'lib',
+  format: ['esm'],
+  platform: 'node',
+  target: 'es2022',
+  fixedExtension: false,
+  clean: false,
+  dts: false,
+  sourcemap: false,
+  outputOptions: { banner: `#!/usr/bin/env node\n// wiki-mcp.js (team wiki MCP server of @local/dsh-okf, toolchain ${toolchainVersion}; generated, do not edit)` },
+})
+
 // Browser half: the registered lazy factory.
 await build({
   cwd: root,

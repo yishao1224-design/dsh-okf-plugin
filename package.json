@@ -13,9 +13,12 @@
     "lib/client.js",
     "lib/check-pr.js",
     "lib/okf.js",
+    "lib/wiki-mcp.js",
     "examples/wiki-auto-merge.yml",
     "examples/wiki-auto-complete-ado.yml",
     "examples/wiki-publish-to-ado.yml",
+    "examples/wiki-sync-to-gcs.yml",
+    "deploy/cloudrun-mcp",
     "templates/hub",
     "skills",
     "cordis.patch.yml",
@@ -26,7 +29,8 @@
     "typecheck": "tsc --noEmit",
     "sync-skills": "node scripts/sync-skills.mjs",
     "okf": "node lib/okf.js",
-    "smoke": "node scripts/smoke.mjs && node scripts/okf-smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/ado-smoke.mjs"
+    "wiki-mcp": "node lib/wiki-mcp.js",
+    "smoke": "node scripts/smoke.mjs && node scripts/okf-smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/ado-smoke.mjs && node scripts/mcp-smoke.mjs"
   },
   "dsh": {
     "bundle": {

@@ -1,0 +1,65 @@
+# Publish the team wiki hub to a Cloud Storage bucket after every merge, for
+# the team wiki MCP server on Cloud Run (deploy/cloudrun-mcp/), which mounts
+# the bucket read-only.
+#
+# Install: copy this file into the hub repository as
+# .github/workflows/wiki-sync-to-gcs.yml, then set these repository
+# variables (Settings → Secrets and variables → Actions → Variables);
+# deploy/cloudrun-mcp/deploy.sh prints their values:
+#
+#   WIKI_GCP_WIF_PROVIDER   projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+#   WIKI_GCP_SYNC_SA        wiki-sync@<project>.iam.gserviceaccount.com
+#   WIKI_GCS_BUCKET         the bucket name (no gs://)
+#
+# No key is stored: the job signs in with GitHub's OIDC token through
+# Workload Identity Federation, and only this repository may use the provider.
+#
+# Each run uploads the hub as one immutable archive, snapshots/<commit>.tar.gz
+# (bundles and AGENTS.md; .git, .github, published/, scripts/ and skills/ stay
+# out), then .wiki-sync.json naming it. The server reloads when the stamp
+# changes, so it never sees a half-copied hub. The bucket's lifecycle rule
+# (set by deploy.sh) deletes old archives.
+name: Sync wiki to Cloud Storage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: wiki-sync-to-gcs
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIKI_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.WIKI_GCP_SYNC_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Upload the hub archive and the stamp
+        env:
+          BUCKET: ${{ vars.WIKI_GCS_BUCKET }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archive="snapshots/${GITHUB_SHA}.tar.gz"
+          tar --create --gzip --file "$RUNNER_TEMP/hub.tar.gz" \
+            --exclude=./.git --exclude=./.github --exclude=./published \
+            --exclude=./scripts --exclude=./skills --exclude=./node_modules \
+            .
+          gcloud storage cp "$RUNNER_TEMP/hub.tar.gz" "gs://${BUCKET}/${archive}"
+          printf '{"repo":"%s","commit":"%s","ref":"%s","archive":"%s","synced_at":"%s"}\n' \
+            "$REPO_URL" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$archive" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/stamp.json"
+          gcloud storage cp "$RUNNER_TEMP/stamp.json" "gs://${BUCKET}/.wiki-sync.json" \
+            --cache-control=no-store --content-type=application/json
