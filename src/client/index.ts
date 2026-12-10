@@ -14,6 +14,11 @@
  *   Maintain. In a maintenance session, an Open pull request button joins the
  *   chip in the header and composer, and its dialog sits in `shell.overlay`.
  *
+ * - `sidebar.right.pane.tab` + `sidebarRightTabs`: the Wiki graph, a page type
+ *   in DSH's right sidebar (picked from its start page beside Workspace files
+ *   and New terminal) drawing the link graph of the session's bundle (see
+ *   `graph.tsx`). Registered only when the shell has the right sidebar.
+ *
  * Every entry shares one store. The `apply`/`inject` shape is the contract the
  * Harness client Loader mounts; types come from `../types/contract.ts`.
  *
@@ -29,6 +34,7 @@ import type { OkfInjected } from './components.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createOkfStore } from './store.ts'
 import { MaintainButton, OpenPrDialog, TeamWikiIcon, TeamWikiPage } from './team.tsx'
+import { GRAPH_ID, GRAPH_KIND, GraphGlyph, GraphTab } from './graph.tsx'
 
 /** The `main` key of the Team Wiki page and the id of its sidebar entry. */
 export const PANEL_ID = 'okf-team-wiki'
@@ -118,6 +124,22 @@ export function apply(ctx: ClientContext): void {
         inject: () => ({ store, compact: true }),
       }, MaintainButton)),
     ]
+    // The right sidebar is optional: an older shell without it still loads the rest.
+    ctx.inject(['sidebarRightTabs', 'sidebarRight'], (scope) => {
+      scope.effect(() => scope.sidebarRightTabs.register({
+        id: GRAPH_ID,
+        kind: GRAPH_KIND,
+        priority: 'extension',
+        title: () => t('graph.title'),
+        guide: [{ id: 'graph', order: 40, title: () => t('graph.title'), description: () => t('graph.guideDescription'), icon: GraphGlyph }],
+      }), 'okf: wiki graph tab type')
+      scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab',
+        key: GRAPH_ID,
+        locale: NS,
+        inject: () => ({ store, openTabs: scope.sidebarRight.openTabs }),
+      }, GraphTab)), 'okf: wiki graph tab body')
+    })
     return () => {
       for (const dispose of disposeTeam.reverse()) dispose()
       disposeComposer()
@@ -131,3 +153,4 @@ export function apply(ctx: ClientContext): void {
 // Re-exported for scripts/smoke.mjs, which tests the built artifact only.
 export { bundleFile, bundleTarget, renderMarkdown } from './markdown.tsx'
 export { slugify } from './team.tsx'
+export { pageOfAddress, sessionFileAddress, stageKey, tick } from './graph.tsx'

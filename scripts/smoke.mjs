@@ -105,7 +105,7 @@ host.apply({
   },
 }, { libraryDir, indexChars: 2000, skills: false })
 
-check(routes.size === 28, `expected 28 routes, saw ${String(routes.size)}`)
+check(routes.size === 29, `expected 29 routes, saw ${String(routes.size)}`)
 check([...routes.values()].every(route => route.path.startsWith('/api/okf/') && route.requestBody === 'buffered'), 'every route must sit under /api/okf with a buffered body')
 check(injected.join('|') === 'systemPrompt|tools', `optional services ${injected.join('|')}`)
 check(contexts.length === 1 && contexts[0].name === 'okf:session-bundle' && typeof contexts[0].text === 'function', 'one prompt context with a text callback')
@@ -231,6 +231,42 @@ answer = await api('/api/okf/add-local', { method: 'POST', body: { path: join(lo
 check(answer.status === 409, 'adding the same folder twice answers 409')
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: join(work, 'missing') } })
 check(answer.status === 422 && answer.body.error.code === 'bad-path', 'a missing local folder answers 422')
+// The link graph behind the Wiki graph tab: /-rooted, relative and [[wiki]] links, ghosts, sources, superseded_by.
+const graphKb = join(work, 'graph-kb')
+write(graphKb, {
+  'SCHEMA.md': '---\ntype: Schema\ntitle: Schema\n---\n',
+  'index.md': '# Index\n\n- [A](concepts/a.md)\n- [B](concepts/b.md)\n',
+  'concepts/a.md': '---\ntype: Concept\ntitle: Alpha\nstatus: stable\nverified:\n  - by: "human:alice"\n    at: 2026-12-01T00:00:00Z\nsources:\n  - id: spec\n    resource: https://example.com/spec/page.html\n  - id: data\n    resource: /sources/data.xlsx\n---\n# Alpha\n\nSee [B](b.md), [C](/guides/c.md), [[Delta Page]], [nope](/concepts/nope.md), [web](https://example.com/x.md) and `[code](/concepts/z.md)`.\n',
+  'concepts/b.md': '---\ntype: Concept\ntitle: Beta\nstatus: draft\n---\nBack to [Alpha](./a.md#top).\n',
+  'guides/c.md': '---\ntype: Guide\ntitle: Gamma\nstatus: stable\ntags: [needs-review]\n---\nUp: [b](../concepts/b.md)\n',
+  'd.md': '---\ntype: Concept\ntitle: Delta Page\nstatus: deprecated\nsuperseded_by: /concepts/a.md\n---\nOld.\n',
+  'sources/data.xlsx': 'not really a workbook',
+})
+answer = await api('/api/okf/add-local', { method: 'POST', body: { path: graphKb } })
+check(answer.status === 200, `add the graph bundle ${JSON.stringify(answer.body)}`)
+const graphId = answer.body.entry.id
+answer = await api('/api/okf/graph', { query: { id: graphId } })
+{
+  const g = answer.body
+  const node = (id) => g.nodes.find(n => n.id === id)
+  const has = (from, to, kind) => g.edges.some(e => e.from === from && e.to === to && e.kind === kind)
+  check(answer.status === 200 && g.root === graphKb && typeof g.stamp === 'string' && g.truncated === false, `graph answer ${JSON.stringify(g).slice(0, 300)}`)
+  check(node('index.md') === undefined && node('SCHEMA.md') === undefined, 'index.md and SCHEMA.md are left out of the graph')
+  check(node('concepts/a.md')?.reviewed === true && node('concepts/a.md')?.title === 'Alpha' && node('concepts/b.md')?.stage === 'draft' && node('guides/c.md')?.stage === 'needs_review' && node('d.md')?.stage === 'deprecated', `graph node states ${JSON.stringify(g.nodes)}`)
+  check(has('concepts/a.md', 'concepts/b.md', 'link') && has('concepts/a.md', 'guides/c.md', 'link') && has('concepts/b.md', 'concepts/a.md', 'link') && has('guides/c.md', 'concepts/b.md', 'link'), `relative and /-rooted links ${JSON.stringify(g.edges)}`)
+  check(has('concepts/a.md', 'd.md', 'link'), 'a [[title]] wiki-link resolves')
+  check(node('concepts/nope.md')?.kind === 'missing' && has('concepts/a.md', 'concepts/nope.md', 'link'), 'a link to a page not written yet is a ghost node')
+  check(node('concepts/z.md') === undefined && !g.nodes.some(n => n.id.includes('example.com/x.md')), 'links in code and to other sites are not graphed')
+  check(has('d.md', 'concepts/a.md', 'supersedes'), 'superseded_by is an edge')
+  check(node('sources/data.xlsx')?.kind === 'source' && has('concepts/a.md', 'sources/data.xlsx', 'source') && node('url:https://example.com/spec/page.html')?.title === 'page.html · example.com', `sources are nodes ${JSON.stringify(g.nodes.filter(n => n.kind === 'source'))}`)
+  const again = await api('/api/okf/graph', { query: { id: graphId } })
+  check(again.body.stamp === g.stamp, 'the stamp holds while nothing changes')
+  writeFileSync(join(graphKb, 'concepts', 'e.md'), '---\ntype: Concept\ntitle: Epsilon\n---\n[a](/concepts/a.md)\n')
+  const changed = await api('/api/okf/graph', { query: { id: graphId } })
+  check(changed.body.stamp !== g.stamp && changed.body.nodes.some(n => n.id === 'concepts/e.md'), 'a new page changes the stamp')
+}
+answer = await api('/api/okf/graph', { query: { id: 'zzz' } })
+check(answer.status === 404 || answer.status === 422, `graph of an unknown bundle ${String(answer.status)}`)
 // An empty folder: refused without initialize, a new knowledge base with it.
 const blank = join(work, 'blank-kb')
 mkdirSync(blank)
@@ -504,21 +540,29 @@ const uiWorkspaceStub = {
   openSession: (target) => { wsCalls.push(`open ${target}`) },
 }
 const clientInjected = []
+const tabTypes = []
+const noTabs = []
+const openTabsStub = { getSnapshot: () => noTabs, subscribe: () => () => {} }
 const registrations = []
 const disposers = []
 let dictionaries
+const slotsStub = {
+  inject: (name, contribute) => contribute(),
+  register: (options, component) => { registrations.push({ kind: 'register', options, component }); return () => { registrations.push({ kind: 'disposed', id: options.id ?? options.key }) } },
+}
 const effect = (callback) => { const dispose = callback(); if (typeof dispose === 'function') disposers.push(dispose); return () => {} }
 client.apply({
   effect,
-  inject: (deps, callback) => { clientInjected.push(deps.join(',')); callback({ workspaces: workspacesStub, uiWorkspace: uiWorkspaceStub, effect }) },
-  locale: { register: (ns, dict) => { dictionaries = dict; registrations.push({ kind: 'dictionary', ns }); return () => { registrations.push({ kind: 'dictionary-disposed' }) } }, getLocale: () => ({ active: 'en' }), bind: () => (k, params = {}) => String(dictionaries?.en[k] ?? k).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? '')) },
-  slots: {
-    inject: (name, contribute) => contribute(),
-    register: (options, component) => { registrations.push({ kind: 'register', options, component }); return () => { registrations.push({ kind: 'disposed', id: options.id }) } },
+  inject: (deps, callback) => {
+    clientInjected.push(deps.join(','))
+    if (deps.includes('sidebarRightTabs')) callback({ sidebarRightTabs: { register: (definition) => { tabTypes.push(definition); return () => { tabTypes.splice(tabTypes.indexOf(definition), 1) } } }, sidebarRight: { openTabs: openTabsStub }, slots: slotsStub, effect })
+    else callback({ workspaces: workspacesStub, uiWorkspace: uiWorkspaceStub, effect })
   },
+  locale: { register: (ns, dict) => { dictionaries = dict; registrations.push({ kind: 'dictionary', ns }); return () => { registrations.push({ kind: 'dictionary-disposed' }) } }, getLocale: () => ({ active: 'en' }), bind: () => (k, params = {}) => String(dictionaries?.en[k] ?? k).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? '')) },
+  slots: slotsStub,
 })
 const entries = registrations.filter(item => item.kind === 'register')
-check(entries.map(item => `${item.options.name}#${item.options.id ?? item.options.key}`).join(',') === 'shell.overlay#okf-dialog,conversation.session.header.utilities#okf-bundle,conversation.input.right#okf-bundle,main#okf-team-wiki,sidebar.panellist#okf-team-wiki,shell.overlay#okf-team-pr,conversation.session.header.utilities#okf-team-pr,conversation.input.right#okf-team-pr', `slot registrations ${entries.map(item => `${item.options.name}#${item.options.id ?? item.options.key}`).join(',')}`)
+check(entries.map(item => `${item.options.name}#${item.options.id ?? item.options.key}`).join(',') === 'shell.overlay#okf-dialog,conversation.session.header.utilities#okf-bundle,conversation.input.right#okf-bundle,main#okf-team-wiki,sidebar.panellist#okf-team-wiki,shell.overlay#okf-team-pr,conversation.session.header.utilities#okf-team-pr,conversation.input.right#okf-team-pr,sidebar.right.pane.tab#@local/dsh-okf/graph', `slot registrations ${entries.map(item => `${item.options.name}#${item.options.id ?? item.options.key}`).join(',')}`)
 const panelEntry = entries.find(item => item.options.name === 'sidebar.panellist')
 check(panelEntry?.options.label?.() === 'Wiki Workbench' && client.PANEL_ID === 'okf-team-wiki', `the sidebar entry is labelled Wiki Workbench: ${String(panelEntry?.options.label?.())}`)
 check(renderToStaticMarkup(React.createElement(panelEntry.component, { size: 16 })).startsWith('<svg width="16"'), 'the sidebar glyph honours the requested size')
@@ -545,7 +589,7 @@ let html = dialog()
 check(html.includes('role="dialog"') && html.includes('This session uses') && html.includes('Library') && html.includes('Add bundle'), `dialog chrome: ${html.slice(0, 400)}`)
 check(html.includes('<option value="alpha-kb" selected="">'), 'the session selector shows the session\'s bundle')
 check(html.includes('Used by this session'), 'the previewed bundle is marked as the session\'s')
-check(clientInjected.join('|') === 'workspaces,uiWorkspace|layout', `optional client services ${clientInjected.join('|')}`)
+check(clientInjected.join('|') === 'workspaces,uiWorkspace|layout|sidebarRightTabs,sidebarRight', `optional client services ${clientInjected.join('|')}`)
 check(html.includes('>Edit as workspace<') && !html.includes('Editable'), 'a read-only bundle offers Edit as workspace')
 
 // Edit as workspace through DSH's Workspace services: mark editable, register, wait for the row, connect, attach, open.
@@ -624,8 +668,30 @@ check(client.bundleFile('../sources/a.xlsx', 'concepts/a.md') === 'sources/a.xls
 }
 check(client.bundleTarget('../../x.md', 'concepts/a.md') === undefined && client.bundleTarget('https://a.b/c.md', 'a.md') === undefined, 'links leaving the bundle are not bundle links')
 
+
+// The Wiki graph tab in DSH's right sidebar.
+{
+  const definition = tabTypes[0]
+  check(tabTypes.length === 1 && definition.id === '@local/dsh-okf/graph' && definition.kind === 'okf-graph' && definition.title('') === 'Wiki graph' && definition.guide?.[0]?.title() === 'Wiki graph' && typeof definition.guide?.[0]?.icon === 'function', `graph tab type ${JSON.stringify(definition)}`)
+  const graphEntry = entries.find(item => item.options.name === 'sidebar.right.pane.tab')
+  check(graphEntry?.options.key === definition.id && graphEntry.options.inject().store === store && graphEntry.options.inject().openTabs === openTabsStub, 'the graph body registers under the type id and shares the store')
+  const tabInfo = () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1', isFloating: false }, tab: { id: 't1', kind: 'okf-graph', visible: true, actions: { openResource: () => {} } } })
+  const body = (sessionId) => renderToStaticMarkup(React.createElement(graphEntry.component, { ...graphEntry.options.inject(sessionId), sessionId, t, useTabInfo: tabInfo }))
+  await store.loadSelection('s-none')
+  check(body('s-none').includes('has no knowledge bundle yet'), `graph without a bundle offers the library: ${body('s-none').slice(0, 300)}`)
+  check(body('s-1').includes('Reading the graph'), `graph with a bundle starts loading: ${body('s-1').slice(0, 300)}`)
+  const graph = await store.graph(graphId)
+  check(graph.nodes.some(n => n.id === 'concepts/a.md'), 'the store reads the graph')
+  check(client.sessionFileAddress('s 1', 'F:\\wiki\\a b.md') === 'dsh-resource://file/session/s%201/F:/wiki/a%20b.md' && client.sessionFileAddress('s1', '/home/me/kb/a.md') === 'dsh-resource://file/session/s1//home/me/kb/a.md', 'file addresses as DSH spells them')
+  check(client.pageOfAddress('dsh-resource://file/session/s1/f:/Wiki/concepts/a%20b.md', 'F:\\wiki') === 'concepts/a b.md' && client.pageOfAddress('dsh-resource://file/session/s1//home/me/kb/x.md', '/home/me/kb') === 'x.md' && client.pageOfAddress('dsh-resource://file/absolute/home/me/kb/y/z.md', '/home/me/kb/') === 'y/z.md', 'open files map back to pages')
+  check(client.pageOfAddress('dsh-resource://file/session/s1//home/me/kbx/a.md', '/home/me/kb') === undefined && client.pageOfAddress('sidebar://guide', '/home/me/kb') === undefined, 'files outside the bundle are not pages')
+  check(client.stageKey({ kind: 'page', stage: 'active', reviewed: true }) === 'reviewed' && client.stageKey({ kind: 'page', stage: 'active', reviewed: false }) === 'active' && client.stageKey({ kind: 'page', stage: 'archived', reviewed: false }) === 'deprecated' && client.stageKey({ kind: 'missing', reviewed: false }) === 'missing', 'status colours')
+  const sim = [0, 1, 2].map(i => ({ node: { id: String(i) }, x: i, y: 0, vx: 0, vy: 0, fixed: false, degree: 1, radius: 4 }))
+  for (let i = 0; i < 200; i++) client.tick(sim, [[0, 1], [1, 2]], 0.5)
+  check(sim.every(n => Number.isFinite(n.x) && Number.isFinite(n.y)) && Math.hypot(sim[0].x - sim[2].x, sim[0].y - sim[2].y) > 20, `the layout spreads nodes apart ${JSON.stringify(sim.map(n => [n.x, n.y]))}`)
+}
 for (const dispose of disposers.reverse()) dispose()
-check(registrations.filter(item => item.kind === 'disposed').length === 8 && registrations.some(item => item.kind === 'dictionary-disposed'), 'disposal removes every entry and the dictionaries')
+check(registrations.filter(item => item.kind === 'disposed').length === 9 && tabTypes.length === 0 && registrations.some(item => item.kind === 'dictionary-disposed'), 'disposal removes every entry and the dictionaries')
 const unexpected = [...new Set(requested)].filter(specifier => specifier !== 'react' && specifier !== 'react/jsx-runtime')
 check(unexpected.length === 0, `artifact requested non-platform modules: ${unexpected.join(', ')}`)
 

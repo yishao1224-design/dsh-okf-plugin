@@ -52,6 +52,7 @@ import { wikiTools } from './host/tools.ts'
 import type { Team } from './host/team.ts'
 import type { HostContext } from './types/contract.ts'
 import { ROUTES } from './types/okf.ts'
+import { bundleGraph } from './host/graph.ts'
 import type { AddLocalRequest, FetchRequest, PickFolderAnswer } from './types/okf.ts'
 
 /** The Host service this half cannot work without. */
@@ -331,6 +332,13 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
         if (error instanceof Error && error.message.startsWith('Not a markdown page')) throw new LibraryError('bad-path', error.message)
         throw error
       }
+    }),
+  },
+  [ROUTES.graph]: {
+    methods: ['GET'],
+    handle: route(['GET'], async (request, { library }) => {
+      const query = Object.fromEntries(new URL(request.url).searchParams)
+      return json(bundleGraph(await library.get(required(query, 'id'))))
     }),
   },
   [ROUTES.session]: {
@@ -645,3 +653,4 @@ export { judge } from './host/eligibility.ts'
 export { reviewState, stampAgentEdit } from './host/review.ts'
 export { discoverWikis, openTeam, readWikiPages } from './host/team.ts'
 export { openLibrary } from './host/library.ts'
+export { bundleGraph } from './host/graph.ts'
