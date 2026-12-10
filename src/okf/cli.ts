@@ -15,7 +15,9 @@
  *                                              name) and repoint every link to it
  *     links                                    expand [[wiki-links]]
  *     log "MESSAGE"                            add a log.md entry for today
- *     drift [--hash FILE]                      check pinned source shas
+ *     drift [--hash FILE | --sha256 FILE]      check pinned sources (blob: and sha256:);
+ *                                              --hash prints a file's blob pin,
+ *                                              --sha256 its sha256 pin
  *     migrate [--dry-run]                      move the bundle to OKF v0.3
  *     version
  *
@@ -27,7 +29,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appendLog, detectBundle, drift, expandLinks, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
+import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
 const [command, ...rest] = process.argv.slice(2)
 const flags = new Map<string, string | true>()
@@ -41,7 +43,7 @@ for (let index = 0; index < rest.length; index += 1) {
   const [key, inline] = arg.slice(2).split(/=(.*)/s, 2)
   const next = rest[index + 1]
   if (inline !== undefined) flags.set(key ?? '', inline)
-  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash'].includes(key ?? '') && next !== undefined) {
+  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash', 'sha256'].includes(key ?? '') && next !== undefined) {
     flags.set(key ?? '', next)
     index += 1
   } else flags.set(key ?? '', true)
@@ -130,19 +132,24 @@ switch (command) {
       console.log(sha.slice(0, 12))
       break
     }
-    const results = drift(root)
-    if (results === undefined) {
-      console.log('drift: git unavailable; no pinned source checked')
+    const hashed = flag('sha256')
+    if (hashed !== undefined) {
+      const sha = fileSha256(resolve(hashed))
+      if (sha === undefined) usage(`cannot read ${hashed}`)
+      console.log(sha)
       break
     }
-    const stale = results.filter(result => result.state !== 'ok')
+    const report = drift(root)
+    const stale = report.results.filter(result => result.state !== 'ok')
     for (const result of stale) {
+      const pinned = result.kind === 'sha256' ? `sha256 ${result.pinned.slice(0, 12)}` : result.pinned
       console.log(result.state === 'gone'
-        ? `GONE:  ${result.page} -> ${result.resource} (pinned ${result.pinned}; the file is missing)`
-        : `MOVED: ${result.page} -> ${result.resource} (pinned ${result.pinned}, now ${(result.current ?? '').slice(0, 12)})`)
+        ? `GONE:  ${result.page} -> ${result.resource} (pinned ${pinned}; the file is missing)`
+        : `MOVED: ${result.page} -> ${result.resource} (pinned ${pinned}, now ${(result.current ?? '').slice(0, 12)})`)
     }
-    console.log(`\ndrift: ${String(stale.length)} stale of ${String(results.length)} pinned source(s)`)
-    if (stale.length > 0) console.log("re-verify each page against its file, then re-pin with 'okf.js drift --hash <file>'; tag the page needs-review if its claims moved")
+    if (report.gitUnavailable) console.log('drift: git unavailable; blob: pins not checked')
+    console.log(`\ndrift: ${String(stale.length)} stale of ${String(report.results.length)} pinned source(s)`)
+    if (stale.length > 0) console.log("re-verify each page against its file, then re-pin it: 'okf.js drift --hash <file>' for blob:, 'okf.js drift --sha256 <file>' for sha256:; tag the page needs-review if its claims moved")
     process.exit(stale.length > 0 ? 1 : 0)
     break
   }

@@ -40,6 +40,15 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   `sources/`, and `okf.js migrate` replaces old captures with their URL.
   `sources/` only keeps files a person hands over as-is (a workbook, PDF, image), named
   `YYYY-MM-DD-<slug>.<ext>`, never edited afterwards.
+- **Pin what can change**, so `node scripts/okf.js drift` notices:
+  - a file in a git repository: cite it at a commit (`.../blob/<commit>/<path>`), or for a
+    path in this repository add `blob:` (`node scripts/okf.js drift --hash <file>`);
+  - a file under `sources/`: `sha256:` (`node scripts/okf.js drift --sha256 <file>`);
+  - an ordinary web page: no hash; give `last_modified` (or the date read) and rely on
+    `stale_after`. A page that must not be lost gets a PDF snapshot under `sources/`,
+    pinned with `sha256:`, cited next to its URL.
+  - No `file:///` sources here: a page brought over from a local knowledge base cites the
+    file's copy in a repository (at a commit) or under `sources/` instead.
 - Do not change `SCHEMA.md` unless a person asks for it.
 - **Folders.** A page lives at the bundle root, or in a folder the bundle's `SCHEMA.md`
   lists under *Folders*. Folders group pages by topic (for a code project: by main
@@ -68,7 +77,7 @@ older than its `generated.at`. Anything else is unverified, however good it look
   - still true: change nothing (any edit makes it an unreviewed draft again) and tell
     the person it is ready for Mark reviewed, which also drops the `needs-review` tag;
   - changed: rewrite it as a draft, re-pin the sources you re-read
-    (`node scripts/okf.js drift --hash <file>`);
+    (`node scripts/okf.js drift --hash <file>` for `blob:`, `--sha256 <file>` for `sha256:`);
   - sources disagree: say so in the body, tag it `contested`, and ask a person;
   - wrong or obsolete: deprecate it (see below).
 - When you find a contradiction or a moved source and cannot fix it now, tag the

@@ -51,8 +51,10 @@ export interface SourceRef {
   readonly resource: string
   readonly id?: string
   readonly title?: string
-  /** The pinned git blob sha (an extension key that `okf.js drift` checks). */
+  /** The pinned git blob sha (an extension key that `okf.js drift` checks): for a file in a git repository. */
   readonly blob?: string
+  /** The pinned SHA-256 of the file's bytes (an extension key that `okf.js drift` checks): for a local file or one kept under `sources/`. */
+  readonly sha256?: string
 }
 
 /** A file split at its frontmatter. */
@@ -276,7 +278,8 @@ export function sourceEntries(source: string): SourceRef[] {
     const id = field('id')
     const title = field('title')
     const blob = field('blob')
-    out.push({ resource, ...id === undefined ? {} : { id }, ...title === undefined ? {} : { title }, ...blob === undefined ? {} : { blob } })
+    const sha256 = field('sha256')?.replace(/^sha256:/i, '')
+    out.push({ resource, ...id === undefined ? {} : { id }, ...title === undefined ? {} : { title }, ...blob === undefined ? {} : { blob }, ...sha256 === undefined ? {} : { sha256 } })
   }
   return out
 }
