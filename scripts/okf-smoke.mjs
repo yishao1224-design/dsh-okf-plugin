@@ -3,10 +3,11 @@
 // and for its bridge to the official okf-generate validator.
 // Run `npm run build` first.
 import { spawnSync, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const okf = join(root, 'lib', 'okf.js')
@@ -59,7 +60,7 @@ try {
   writeFileSync(join(kb, 'sources', '2026-12-09-note.txt'), 'Widgets are blue.\n')
   writeFileSync(join(kb, 'widget.md'), [
     '---', 'type: Concept', 'title: Widget', 'description: What a widget is.', 'status: stable', 'updated: 2026-12-09', 'stale_after: "2027-06-09"',
-    'sources:', '  - id: note', '    resource: sources/2026-12-09-note.txt', '---', '', '# Widget', '',
+    'sources:', '  - id: note', '    resource: sources/2026-12-09-note.txt', `    sha256: ${createHash('sha256').update('Widgets are blue.\n').digest('hex')}`, '---', '', '# Widget', '',
     'Widgets are blue.[^note] See [[gadget]] and [the schema](SCHEMA.md).', '', '[^note]: The captured note.', '',
   ].join('\n'))
   writeFileSync(join(kb, 'gadget.md'), [
@@ -182,10 +183,38 @@ try {
   const pinned = join(repo, 'kb', 'widget.md')
   writeFileSync(pinned, readFileSync(pinned, 'utf8').replace('sources:\n', `sources:\n  - id: config\n    resource: ../config.yml\n    blob: ${blob}\n`))
   result = run(['drift', '--bundle', join(repo, 'kb')], repo)
-  check(result.status === 0 && result.out.includes('0 stale of 1'), `drift is quiet while the file holds ${result.out}`)
+  check(result.status === 0 && result.out.includes('0 stale of 2'), `drift is quiet while the file holds ${result.out}`)
   writeFileSync(join(repo, 'config.yml'), 'colour: red\n')
   result = run(['drift', '--bundle', join(repo, 'kb')], repo)
-  check(result.out.includes('1 stale of 1'), `drift reports the moved file ${result.out}`)
+  check(result.out.includes('1 stale of 2'), `drift reports the moved file ${result.out}`)
+
+  // sha256 pins, no git needed: a file kept under sources/ and a local file: URL.
+  const local = join(work, 'local')
+  cpSync(kb, local, { recursive: true })
+  const outside = join(work, 'outside-notes.txt')
+  writeFileSync(outside, 'Gadgets are green.\n')
+  const digest = run(['drift', '--sha256', outside], local).out.trim()
+  check(digest === createHash('sha256').update('Gadgets are green.\n').digest('hex'), `drift --sha256 prints the full hash: ${digest}`)
+  const gadget = join(local, 'parts', 'gadget.md')
+  const unpinned = readFileSync(gadget, 'utf8').replace('status: draft\n', `status: draft\nsources:\n  - id: notes\n    resource: ${pathToFileURL(outside).href}\n`)
+  writeFileSync(gadget, unpinned)
+  result = run(['lint'], local)
+  check(/WARN: \/parts\/gadget\.md: local source file:\/\/\S+ has no sha256/.test(result.out), `lint warns on a file: source without sha256: ${result.out}`)
+  writeFileSync(gadget, unpinned.replace(`resource: ${pathToFileURL(outside).href}\n`, `resource: ${pathToFileURL(outside).href}\n    sha256: "sha256:${digest}"\n`))
+  result = run(['lint'], local)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `pinned local sources lint clean: ${result.out}`)
+  result = run(['drift', '--bundle', local])
+  check(result.status === 0 && result.out.includes('0 stale of 2'), `drift checks sha256 pins without git: ${result.out}`)
+  writeFileSync(join(local, 'sources', '2026-12-09-note.txt'), 'Widgets are red.\n')
+  writeFileSync(outside, 'Gadgets are grey.\n')
+  result = run(['drift', '--bundle', local])
+  check(result.status === 1 && result.out.includes('2 stale of 2') && /MOVED: \/widget\.md -> sources\/2026-12-09-note\.txt \(pinned sha256 [0-9a-f]{12}, now/.test(result.out), `drift reports changed sha256 pins: ${result.out}`)
+  rmSync(outside)
+  result = run(['lint'], local)
+  check(/WARN: \/parts\/gadget\.md: pinned source file:\/\/\S+ is not on this machine/.test(result.out) && /WARN: \/widget\.md: pinned source sources\/2026-12-09-note\.txt changed since sha256/.test(result.out), `lint reports a missing and a changed sha256 source: ${result.out}`)
+  writeFileSync(join(local, 'widget.md'), readFileSync(join(local, 'widget.md'), 'utf8').replace(/    sha256: \w+\n/, ''))
+  result = run(['lint'], local)
+  check(/WARN: \/widget\.md: source file sources\/2026-12-09-note\.txt has no sha256/.test(result.out), `lint warns on a sources/ file without sha256: ${result.out}`)
 
   // migrate brings a v0.2 bundle (the knowledgeAgent fixture) to v0.3.
   const legacy = join(work, 'legacy')

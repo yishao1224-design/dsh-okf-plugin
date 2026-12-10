@@ -249,6 +249,18 @@ OKF leaves the folder layout to the bundle (SPEC §3) and makes `index.md` optio
 
 A page cites what it rests on in its `sources` frontmatter, each by its URL (a repository file pinned to a commit, `.../blob/<commit>/<path>`). No source is copied into git as Markdown: `okf.js lint` fails on any `type: Source` page and on any Markdown under `sources/`. `sources/` keeps only files a person hands over as-is (a workbook, PDF, image), never edited. `okf.js migrate` retires old capture pages: every link and `resource` pointing at one gets its `source_url`, and the capture is deleted (one with no URL that a page cites is kept and reported). Hubs with captures from before run `migrate` in a Maintain round; that pull request deletes files under `sources/`, so it waits for a person once.
 
+**Pinning sources.** A source entry may carry one of two extension keys that `okf.js drift` (and lint) checks, chosen by where the source lives:
+
+| Source | Pin | Why |
+|---|---|---|
+| A file in a git repository | `blob:` (git blob sha, `okf.js drift --hash <file>`), or a URL at a commit (`…/blob/<commit>/<path>`) | drift compares without reading history; the old content can be fetched by its id |
+| A local file (`file:///…`, or a local knowledge base whose folder is `git init`ed but never committed) | `sha256:` (`okf.js drift --sha256 <file>`) | git records nothing there; the hash is the only way to see the file changed |
+| A file kept as-is under `sources/` (workbook, PDF, web-page snapshot) | `sha256:` | catches a replaced file |
+| An ordinary web page | none: `last_modified` or the date read, plus `stale_after` | ads and timestamps change every fetch, so a hash would always differ |
+| A version-pinned URL (`/blob/<commit>/`, `/v2.3/`) | none | the URL fixes the content |
+
+`sha256:` takes the full lower-case hex (a `sha256:` prefix in the value is accepted); either pin matches by prefix. An entry may carry both. Lint warns (never fails) on a `file:` source or a cited `sources/` file without `sha256:`, on a pinned file that changed, and on one that is missing (for a `file:` URL: "not on this machine"). `blob:` was kept as is rather than folded into one `hash: <algo>:<value>` key, so existing pages and `migrate` need nothing. A page moving from a local knowledge base to the team wiki cites each `file:///` source by its copy in a repository or under `sources/` instead.
+
 ### The toolchain: `lib/okf.js`
 
 `node lib/okf.js <command> [--bundle DIR]` (in a hub or new knowledge base: `node scripts/okf.js`), Node only:
@@ -261,7 +273,7 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 | `move FROM TO` | Move a page (`TO` ending in `/` keeps its name) and repoint every link and path field to it |
 | `links` | Expand `[[slug]]` shorthand to file-relative links |
 | `log "<Verb>: message"` | Add a dated `log.md` entry, newest first |
-| `drift [--hash FILE]` | Report pinned `blob:` sources whose file moved; `--hash` prints a file's pin |
+| `drift [--hash FILE \| --sha256 FILE]` | Report pinned sources whose file changed or is missing: `blob:` (git blob sha, needs git) and `sha256:` (hash of the bytes, no git); `--hash` prints a file's `blob:` pin, `--sha256` its `sha256:` pin |
 | `migrate [--dry-run]` | Bring a v0.2 bundle (or one with `lifecycle:` keys) to OKF 0.3, and replace capture pages with their URL |
 | `version` | Print `TOOLCHAIN_VERSION` and the OKF version |
 
@@ -386,7 +398,7 @@ npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, ado-smoke, mcp-smo
 - **Remote parsing:** GitHub and Azure DevOps URL forms, and redaction.
 - **Browser half:** the registrations, the shared store, the chip and dialog markup, the offline state, and the markdown safety rules (raw HTML renders as text, no `javascript:` hrefs, external links open with `noopener`).
 
-**`scripts/okf-smoke.mjs`** runs `lib/okf.js`: init, links, index keeping the root frontmatter, log, lint (clean, then project-rule errors, a page without frontmatter only warned, an overdue review), the official validator when Python and PyYAML are there, drift catching a moved file, and migrate on the v0.2 fixture (dry run, idempotent, lints clean after).
+**`scripts/okf-smoke.mjs`** runs `lib/okf.js`: init, links, index keeping the root frontmatter, log, lint (clean, then project-rule errors, a page without frontmatter only warned, an overdue review), the official validator when Python and PyYAML are there, drift catching a moved file (`blob:`) and changed or missing files (`sha256:`, a `sources/` file and a `file:` URL, without git), lint warning on unpinned local sources, and migrate on the v0.2 fixture (dry run, idempotent, lints clean after).
 
 **`scripts/team-smoke.mjs`** uses the fixture bundle in `scripts/fixtures/bundle/`. A bare repository with `okf/payments` (that bundle, one page stamped reviewed by `alice`) plays the team wiki; git reaches it under a GitHub URL through `url.<file>.insteadOf`, and a local HTTP server stands in for the GitHub API. It covers connect, review counts, Preview, Maintain (and reuse), the team rules in the prompt context, Open pull request (an eligible new page with its `index.md`/`log.md` lines and a stray change left out; then a reviewed page edited without reset, which is reset and needs a person; then a lint failure that commits nothing), the PR list and its verdicts, `lib/check-pr.js` agreeing in both cases, New project wiki followed by Open pull request for its setup, and a merge that closes the workspace so Maintain starts fresh.
 

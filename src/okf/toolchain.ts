@@ -15,7 +15,8 @@
  *   and one `index.md` per folder (SPEC §8);
  * - `links`: expand `[[slug]]` authoring shorthand into file-relative links;
  * - `log`: add a dated entry to `log.md`;
- * - `drift`: compare pinned `blob:` shas of cited repository files;
+ * - `drift`: compare pinned `blob:` shas of cited repository files and pinned
+ *   `sha256:` hashes of local files and files kept under `sources/`;
  * - `migrate`: the mechanical v0.2 → v0.3 steps and the retired `lifecycle` key;
  * - `move`: move a page and repoint every link and path field to it;
  * - `init`: lay out a new bundle.
@@ -26,8 +27,10 @@
  * @module
  */
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
 import { dropKeys, joinPage, keyLines, setKeys, sourceEntries, splitPage } from '../host/review.ts'
@@ -40,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.09.5'
+export const TOOLCHAIN_VERSION = '2026.12.10.1'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -91,9 +94,18 @@ export interface LintReport {
 export interface DriftResult {
   readonly page: string
   readonly resource: string
+  /** How it is pinned: `blob` (git blob sha) or `sha256` (hash of the bytes). */
+  readonly kind: 'blob' | 'sha256'
   readonly state: 'ok' | 'moved' | 'gone'
   readonly pinned: string
   readonly current?: string
+}
+
+/** What drift checked. */
+export interface DriftReport {
+  readonly results: DriftResult[]
+  /** True when git is missing, so `blob:` pins went unchecked (`sha256:` pins need no git). */
+  readonly gitUnavailable: boolean
 }
 
 // ─────────────────────────────────────────────────────────────── files
@@ -324,6 +336,44 @@ export function gitBlob(path: string): string | undefined {
   }
 }
 
+/**
+ * The SHA-256 of a file's bytes, lower-case hex.
+ * @param path - the file.
+ * @returns the hash, or undefined when the file cannot be read.
+ */
+export function fileSha256(path: string): string | undefined {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The local file a `sources[].resource` names: a bundle or relative path
+ * (see {@link resolveTarget}) or a `file:` URL.
+ * @param resource - the value.
+ * @param from - the page that holds it.
+ * @param root - the bundle root.
+ * @returns the absolute path, or undefined for any other URL.
+ */
+export function localSource(resource: string, from: string, root: string): string | undefined {
+  const raw = resource.trim()
+  if (/^file:/i.test(raw)) {
+    try {
+      return fileURLToPath(raw)
+    } catch {
+      // `file:///F:/x` off Windows: keep the path part.
+      try {
+        return decodeURI(raw.replace(/^file:\/*/i, '/'))
+      } catch {
+        return undefined
+      }
+    }
+  }
+  return resolveTarget(raw, from, root)
+}
+
 /** A page as the toolchain reads it. */
 interface Page {
   readonly path: string
@@ -409,35 +459,50 @@ function humanSize(bytes: number): string {
 // ─────────────────────────────────────────────────────────────── drift
 
 /**
- * Compare each pinned source entry's `blob:` with the file's current sha.
+ * Compare each pinned source entry with its file: `blob:` with the file's git
+ * blob sha (needs git), `sha256:` with the SHA-256 of its bytes (no git: for a
+ * local knowledge base, a `file:` URL, or a file under `sources/`). An entry
+ * may carry both. Pins match by prefix, case ignored.
  * @param root - the bundle root.
  * @param pages - the concept files; default all.
- * @returns the results, or undefined when git is unavailable.
+ * @returns the results, and whether `blob:` pins were skipped for lack of git.
  */
-export function drift(root: string, pages: readonly string[] = conceptFiles(root)): DriftResult[] | undefined {
+export function drift(root: string, pages: readonly string[] = conceptFiles(root)): DriftReport {
   const results: DriftResult[] = []
-  let gitChecked = false
+  let git: boolean | undefined
+  let gitUnavailable = false
   for (const path of pages) {
     const source = read(path)
     if (source === undefined) continue
     for (const entry of sourceEntries(source)) {
-      if (entry.blob === undefined || entry.blob === '') continue
-      const target = resolveTarget(entry.resource, path, root)
+      const blob = entry.blob?.trim() ?? ''
+      const sha256 = entry.sha256?.trim().toLowerCase() ?? ''
+      if (blob === '' && sha256 === '') continue
+      const target = localSource(entry.resource, path, root)
       if (target === undefined) continue
-      if (!gitChecked) {
-        if (gitBlob(path) === undefined) return undefined
-        gitChecked = true
+      const base = { page: rel(root, path), resource: entry.resource }
+      const present = existsSync(target)
+      if (sha256 !== '') {
+        const current = present ? fileSha256(target) : undefined
+        if (!present) results.push({ ...base, kind: 'sha256', state: 'gone', pinned: sha256 })
+        else if (current !== undefined) results.push({ ...base, kind: 'sha256', state: current.startsWith(sha256) ? 'ok' : 'moved', pinned: sha256, current })
       }
-      if (!existsSync(target)) {
-        results.push({ page: rel(root, path), resource: entry.resource, state: 'gone', pinned: entry.blob })
+      if (blob === '') continue
+      if (git === undefined) git = gitBlob(path) !== undefined
+      if (!git) {
+        gitUnavailable = true
+        continue
+      }
+      if (!present) {
+        results.push({ ...base, kind: 'blob', state: 'gone', pinned: blob })
         continue
       }
       const current = gitBlob(target)
       if (current === undefined) continue
-      results.push({ page: rel(root, path), resource: entry.resource, state: current.startsWith(entry.blob) ? 'ok' : 'moved', pinned: entry.blob, current })
+      results.push({ ...base, kind: 'blob', state: current.startsWith(blob.toLowerCase()) ? 'ok' : 'moved', pinned: blob, current })
     }
   }
-  return results
+  return { results, gitUnavailable }
 }
 
 // ──────────────────────────────────────────────────────────────── lint
@@ -563,7 +628,12 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     const ids = new Set<string>()
     for (const entry of entries) {
       const target = resolveTarget(entry.resource, page.path, root)
-      if (target !== undefined && entry.blob === undefined && !existsSync(target) && !/\s/.test(entry.resource)) warnings.push(`${r}: source file ${entry.resource} does not exist`)
+      if (target !== undefined && entry.blob === undefined && entry.sha256 === undefined && !existsSync(target) && !/\s/.test(entry.resource)) warnings.push(`${r}: source file ${entry.resource} does not exist`)
+      // A file outside git's reach (a file: URL) or kept as-is under sources/ is pinned by the hash of its bytes.
+      if (entry.sha256 === undefined || entry.sha256 === '') {
+        if (/^file:/i.test(entry.resource.trim())) warnings.push(`${r}: local source ${entry.resource} has no sha256; pin it ('okf.js drift --sha256 <file>') so drift notices when the file changes`)
+        else if (target !== undefined && inside(target, join(root, 'sources')) && !target.endsWith('.md') && existsSync(target)) warnings.push(`${r}: source file ${entry.resource} has no sha256; pin it ('okf.js drift --sha256 <file>') so drift notices when it is replaced`)
+      }
       if (entry.id !== undefined) {
         if (ids.has(entry.id)) errors.push(`${r}: duplicate source id '${entry.id}'`)
         ids.add(entry.id)
@@ -610,9 +680,10 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     if (!/^\d{4}-\d{2}-\d{2}-/.test(path.split(sep).at(-1) ?? '')) infos.push(`${r}: source file name lacks the YYYY-MM-DD- prefix`)
   }
 
-  for (const result of drift(root, concepts.map(page => page.path)) ?? []) {
-    if (result.state === 'moved') warnings.push(`${result.page}: pinned source ${result.resource} changed since ${result.pinned}; run 'okf.js drift' and re-verify`)
-    else if (result.state === 'gone') warnings.push(`${result.page}: pinned source ${result.resource} no longer exists`)
+  for (const result of drift(root, concepts.map(page => page.path)).results) {
+    const pin = result.kind === 'sha256' ? `sha256 ${result.pinned.slice(0, 12)}` : result.pinned
+    if (result.state === 'moved') warnings.push(`${result.page}: pinned source ${result.resource} changed since ${pin}; run 'okf.js drift' and re-verify`)
+    else if (result.state === 'gone') warnings.push(`${result.page}: pinned source ${result.resource} ${/^file:/i.test(result.resource) ? 'is not on this machine' : 'no longer exists'}`)
   }
 
   // Reserved files (SPEC §8, §9).
@@ -1100,8 +1171,17 @@ run \`index\`: each folder gets its own \`index.md\`.
   \`YYYY-MM-DD-<slug>.<ext>\` and never edited; a file over 50 MB stays at its
   own home and is cited by URL.
 - **Cite each claim** with a footnote whose label is a \`sources[].id\`
-  (\`…excludes tax.[^refund-policy]\`). Pin a repository file a page rests on
-  with \`blob:\` (\`node scripts/okf.js drift --hash <file>\`) so drift is caught.
+  (\`…excludes tax.[^refund-policy]\`).
+- **Pin what can change under you**, so \`okf.js drift\` notices:
+  - a file in a git repository: \`blob:\` (\`node scripts/okf.js drift --hash <file>\`);
+    a URL already pinned to a commit (\`…/blob/<commit>/…\`) needs nothing more;
+  - a local file (\`file:///…\`, a folder that is not committed to git) or a file
+    kept under \`sources/\`: \`sha256:\` (\`node scripts/okf.js drift --sha256 <file>\`);
+    lint warns when one has none;
+  - an ordinary web page: no hash (its ads and dates change every fetch); give
+    \`last_modified\` or the date read and rely on \`stale_after\`. If losing it would
+    hurt, save a PDF snapshot under \`sources/\`, pin that with \`sha256:\`, and
+    cite both.
 - **Link** related pages with ordinary relative Markdown links where it helps
   the reader. There is no minimum; a page only must not be an orphan: another
   page links to it, or an index lists it (\`okf.js index\` does that).
