@@ -153,4 +153,4 @@ export function apply(ctx: ClientContext): void {
 // Re-exported for scripts/smoke.mjs, which tests the built artifact only.
 export { bundleFile, bundleTarget, renderMarkdown } from './markdown.tsx'
 export { slugify } from './team.tsx'
-export { pageOfAddress, sessionFileAddress, stageKey, tick } from './graph.tsx'
+export { initialColoring, pageOfAddress, sessionFileAddress, stageKey, tick } from './graph.tsx'
