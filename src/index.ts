@@ -269,7 +269,7 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     methods: ['POST'],
     handle: route(['POST'], async (request, { library }) => {
       const record = await body(request)
-      const wanted: AddLocalRequest = { path: required(record, 'path'), ...optionalFields(record, ['id', 'name']), ...record.initialize === true ? { initialize: true } : {} }
+      const wanted: AddLocalRequest = { path: required(record, 'path'), ...optionalFields(record, ['id', 'name']), ...record.initialize === true ? { initialize: true } : {}, ...optionalFields(record, ['subfolder']) }
       return json(await library.addLocal(wanted))
     }),
   },
@@ -278,7 +278,7 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     handle: route(['POST'], async (request) => {
       const record = await body(request)
       const start = optional(record, 'start')
-      const path = await pickFolder({ title: 'Choose the folder of an OKF bundle, or an empty folder for a new one', ...start === undefined ? {} : { start } })
+      const path = await pickFolder({ title: 'Choose the folder of an OKF bundle, an empty folder for a new one, or a project folder to hold one', ...start === undefined ? {} : { start } })
       if (path === null) return json({ path: null } satisfies PickFolderAnswer)
       return json({ path, kind: await folderKind(path) } satisfies PickFolderAnswer)
     }),
@@ -376,7 +376,7 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     methods: ['POST'],
     handle: route(['POST'], async (request, { team }) => {
       const record = await body(request)
-      return json(await team.create({ name: required(record, 'name'), ...optionalFields(record, ['folder', 'template', 'repo', 'owner', 'summary']), ...record.initialize === true ? { initialize: true } : {} }))
+      return json(await team.create({ name: required(record, 'name'), ...optionalFields(record, ['folder', 'template', 'repo', 'owner', 'summary']), ...record.initialize === true ? { initialize: true } : {}, ...optionalFields(record, ['subfolder']) }))
     }),
   },
   [ROUTES.teamMaintain]: {

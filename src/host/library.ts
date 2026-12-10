@@ -130,6 +130,21 @@ export function contains(parent: string, child: string): boolean {
 }
 
 /**
+ * Check a subfolder name for a knowledge base made inside a project folder:
+ * one or more plain folder names, never absolute and never climbing out.
+ * @param value - as typed, e.g. `wiki` or `docs/wiki`.
+ * @returns the path with forward slashes.
+ * @throws LibraryError when it is empty or not a plain relative path.
+ */
+export function subfolderPath(value: string): string {
+  const parts = value.trim().split(/[\\/]+/).filter(part => part !== '')
+  if (parts.length === 0 || isAbsolute(value.trim()) || /^[a-z]:/i.test(value.trim()) || parts.some(part => part === '.' || part === '..' || /[<>:"|?*\u0000-\u001f]/.test(part) || /[. ]$/.test(part))) {
+    throw new LibraryError('bad-path', `"${value}" is not a subfolder name. Use a plain name such as wiki.`, 422)
+  }
+  return parts.join('/')
+}
+
+/**
  * The path the file system itself reports: symlinks resolved and, on Windows,
  * 8.3 short names expanded, so it compares equal to what git and DSH report.
  * @param path - an existing path.
@@ -344,6 +359,14 @@ export function openLibrary(options: LibraryOptions): Library {
     }),
 
     addLocal: request => serial(async () => {
+      const starterOptions = (): Parameters<typeof initKnowledgeBase>[2] => ({
+        ...options.okfScript === undefined ? {} : { okfScript: options.okfScript },
+        git: options.gitPath ?? 'git',
+        timeoutMs: options.gitTimeoutMs ?? 300_000,
+        ...options.setupSkill === undefined ? {} : { setupSkill: options.setupSkill },
+        ...options.skillRoots === undefined ? {} : { skillRoots: options.skillRoots },
+        ...options.bundledSkill === undefined ? {} : { bundledSkill: options.bundledSkill },
+      })
       const wanted = resolve(request.path.trim())
       let info
       try {
@@ -354,32 +377,53 @@ export function openLibrary(options: LibraryOptions): Library {
       if (!info.isDirectory()) throw new LibraryError('bad-path', `${wanted} is not a folder.`, 422)
       let root = wanted
       let created: AddLocalAnswer['created']
-      if (request.initialize === true && await isEmptyFolder(wanted)) {
+      let defaultId: string | undefined
+      const sub = request.subfolder === undefined ? undefined : subfolderPath(request.subfolder)
+      if (request.initialize === true && sub !== undefined) {
+        // A new knowledge base as a subfolder of a project (e.g. <project>/wiki), or one already there.
+        const target = resolve(wanted, ...sub.split('/'))
+        defaultId = `${basename(wanted)}-${basename(target)}`
+        const there = await stat(target).then(found => found, () => undefined)
+        if (there !== undefined && !there.isDirectory()) throw new LibraryError('bad-path', `${target} exists and is not a folder.`, 422)
+        if (there !== undefined && await isBundleRoot(target)) {
+          root = target
+        } else {
+          if (there !== undefined && !await isEmptyFolder(target)) throw new LibraryError('not-empty', `${target} already holds files but no OKF bundle. Choose another subfolder name.`, 409)
+          const already = (await load()).entries.find(entry => entry.workspace !== undefined && contains(entry.workspace, target))
+          if (already !== undefined) throw new LibraryError('exists', `That folder is inside the workspace of "${already.id}".`, 409, { id: already.id })
+          const git = gitOptions('git')
+          const top = await topLevel(wanted, git)
+          const project = canonical(wanted)
+          // The workspace is the project's repository when there is one (so committing stays
+          // inside it and the agent sees the code), otherwise the chosen folder.
+          const workspace = top !== undefined && contains(canonical(top), project) ? canonical(top) : project
+          await mkdir(target, { recursive: true })
+          const made = await initKnowledgeBase(target, request.name?.trim() || basename(wanted), {
+            ...starterOptions(),
+            nested: { path: relative(workspace, canonical(target)).split(sep).join('/'), inRepo: top !== undefined },
+          })
+          root = made.root
+          created = { workspace, setup: made.setup, gitInit: made.gitInit, nested: true, ...made.prompt === undefined ? {} : { prompt: made.prompt } }
+        }
+      } else if (request.initialize === true && await isEmptyFolder(wanted)) {
         const already = (await load()).entries.find(entry => entry.workspace !== undefined && contains(entry.workspace, wanted))
         if (already !== undefined) throw new LibraryError('exists', `That folder is inside the workspace of "${already.id}".`, 409, { id: already.id })
-        const made = await initKnowledgeBase(wanted, request.name?.trim() || basename(wanted), {
-          ...options.okfScript === undefined ? {} : { okfScript: options.okfScript },
-          git: options.gitPath ?? 'git',
-          timeoutMs: options.gitTimeoutMs ?? 300_000,
-          ...options.setupSkill === undefined ? {} : { setupSkill: options.setupSkill },
-          ...options.skillRoots === undefined ? {} : { skillRoots: options.skillRoots },
-          ...options.bundledSkill === undefined ? {} : { bundledSkill: options.bundledSkill },
-        })
+        const made = await initKnowledgeBase(wanted, request.name?.trim() || basename(wanted), starterOptions())
         root = made.root
         created = { workspace: canonical(wanted), setup: made.setup, gitInit: made.gitInit, ...made.prompt === undefined ? {} : { prompt: made.prompt } }
       } else if (!await isBundleRoot(wanted)) {
         const roots = await findLocalBundleRoots(wanted)
-        if (roots.length === 0) throw new LibraryError('no-bundle', request.initialize === true ? 'No OKF bundle in this folder, and it is not empty. Choose a folder holding a bundle, or an empty folder to start a new one.' : 'No OKF bundle in this folder: nothing holds a SCHEMA.md or an index.md with okf_version.', 422)
+        if (roots.length === 0) throw new LibraryError('no-bundle', request.initialize === true ? 'No OKF bundle in this folder, and it is not empty. Choose a folder holding a bundle or an empty folder, or create the knowledge base in a subfolder of it.' : 'No OKF bundle in this folder: nothing holds a SCHEMA.md or an index.md with okf_version.', 422)
         if (roots.length > 1) throw new LibraryError('many-bundles', `This folder holds ${String(roots.length)} bundles. Choose one.`, 422, { candidates: roots })
         root = roots[0] ?? wanted
       }
       const data = await load()
       const existing = data.entries.find(entry => resolve(entry.root) === root)
       if (existing !== undefined) throw new LibraryError('exists', `That folder is already in the library as "${existing.id}".`, 409, { id: existing.id })
-      const id = uniqueId(data, request.id, basename(root) === 'okf' ? `${basename(resolve(root, '..'))}-okf` : basename(root))
+      const id = uniqueId(data, request.id, defaultId ?? (basename(root) === 'okf' ? `${basename(resolve(root, '..'))}-okf` : basename(root)))
       const entry: LibraryEntry = {
         id,
-        name: request.name?.trim() || `${basename(resolve(root, '..'))}/${basename(root)}`,
+        name: request.name?.trim() || (sub === undefined ? `${basename(resolve(root, '..'))}/${basename(root)}` : `${basename(wanted)}/${sub}`),
         root,
         origin: { kind: 'local' },
         addedAt: new Date().toISOString(),
