@@ -1,24 +1,27 @@
 /**
- * Turn an empty folder into a new knowledge base: an editing workspace that
- * holds one OKF v0.3 bundle and the toolchain that maintains it.
+ * Turn an empty folder, or a subfolder of a project, into a new knowledge base:
+ * one OKF v0.3 bundle.
  *
- *     <folder>/            the folder IS the bundle (no subfolder):
+ *     <folder>/            the folder IS the bundle:
  *       SCHEMA.md index.md log.md
- *       scripts/okf.js     the plugin's toolchain (lint, index, links, log, drift, migrate)
  *       AGENTS.md          how an agent works in this knowledge base
- *       .gitignore
  *
- * The toolchain treats `scripts/` and the project files (AGENTS.md, README.md …)
- * at the top of a bundle as tools, never pages. The plugin lays the bundle out
- * itself and runs no `git init`: the person makes it a repository when they
- * want history (inside a project's repository it is versioned with the project).
+ *     <project>/           a subfolder of a project:
+ *       AGENTS.md          the project's own, with a marked knowledge-base section appended
+ *       wiki/SCHEMA.md index.md log.md
+ *
+ * No toolchain copy, `.gitignore` or `git init`: the toolchain is the plugin's
+ * own `okf.js` (the session context gives its command), and the person makes
+ * the folder a repository when they want history (inside a project's
+ * repository it is versioned with the project). The toolchain treats project
+ * files (AGENTS.md, README.md …) at the top of a bundle as tools, never pages.
  *
  * When DSH can see the setup skill (the official `okf-generate`, by default),
  * in one of its user skill folders or as one this plugin ships (see
  * `skills.ts`), the new session's composer is prefilled with `/okf-generate …`
  * so the agent fills in the schema with the person.
  */
-import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { initBundle } from '../okf/toolchain.ts'
 
@@ -72,7 +75,7 @@ export async function findSkill(name: string, roots: readonly string[]): Promise
  */
 export function setupPrompt(skill: string, place?: NestedPlace): string {
   if (place !== undefined) {
-    return `/${skill} The folder \`${place.path}/\` of this project is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at its top level. Work in that folder and follow \`${place.path}/AGENTS.md\` (not this project's own instructions) for the bundle. Ask me what this knowledge base covers and which sources to read (this project's code and docs are the likely ones), then fill in SCHEMA.md (Domain, type registry, tag taxonomy) and write the first pages from those sources.`
+    return `/${skill} The folder \`${place.path}/\` of this project is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at its top level. Work in that folder, following the *Knowledge base (\`${place.path}/\`)* section of this project's AGENTS.md. Ask me what this knowledge base covers and which sources to read (this project's code and docs are the likely ones), then fill in SCHEMA.md (Domain, type registry, tag taxonomy) and write the first pages from those sources.`
   }
   return `/${skill} This folder is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at the top level. Ask me what this knowledge base covers and which sources to read, then fill in SCHEMA.md (Domain, type registry, tag taxonomy) following AGENTS.md, and write the first pages from those sources.`
 }
@@ -83,14 +86,14 @@ export function setupPrompt(skill: string, place?: NestedPlace): string {
 export interface NestedPlace {
   /** The bundle's path from the workspace the person opens, with forward slashes, e.g. `wiki`. */
   readonly path: string
-  /** True when the project is a git repository, so the bundle is versioned with it and gets no repository of its own. */
+  /** True when the project is a git repository, so the bundle is versioned with it. */
   readonly inRepo: boolean
+  /** The project folder whose AGENTS.md gets the knowledge base's section. */
+  readonly workspace: string
 }
 
 /** What the starter needs. */
 export interface StarterOptions {
-  /** The plugin's own `okf.js`, copied into the new folder as `scripts/okf.js`; undefined when this build has none. */
-  readonly okfScript?: string
   /** A setup skill to prefill when it exists, e.g. `okf-generate`; undefined or '' never does. */
   readonly setupSkill?: string
   /** Where DSH looks for skills, highest priority first. */
@@ -128,42 +131,81 @@ async function isFile(path: string): Promise<boolean> {
   return stat(path).then(info => info.isFile(), () => false)
 }
 
+/** Marks the knowledge base's section in a project's AGENTS.md, so a re-run replaces it instead of adding another. */
+const SECTION_START = (path: string): string => `<!-- dsh-okf:knowledge-base ${path} -->`
+const SECTION_END = (path: string): string => `<!-- /dsh-okf:knowledge-base ${path} -->`
+
 /**
- * AGENTS.md for a new knowledge base.
+ * The rules an agent follows in a new knowledge base.
  * @param name - its display name.
- * @returns the text.
+ * @param nested - where it sits in a project, or undefined when the folder is the bundle.
+ * @returns the Markdown lines, without a title.
  */
-function agentsText(name: string, nested?: NestedPlace): string {
+function agentRules(name: string, nested?: NestedPlace): string[] {
+  const at = nested === undefined ? '' : `${nested.path}/`
+  const bundle = nested === undefined ? '' : ` --bundle ${nested.path}`
+  const okf = (command: string): string => `\`okf.js ${command}${bundle}\``
   const pin = nested?.inRepo === true
-    ? '- Pin what can change, so `node scripts/okf.js drift` notices. This bundle is committed with the project, so cite a project file by its path relative to the page (e.g. `../src/app.ts`) and pin it with `blob:` (`node scripts/okf.js drift --hash <file>`); a file under `sources/` or outside the project (`file:///…`) gets `sha256:` (`--sha256 <file>`); an ordinary web page gets no hash, only `last_modified` or the date read, and `stale_after` brings it back for review.'
-    : '- Pin what can change, so `node scripts/okf.js drift` notices: a local file (`file:///…`; this folder is not committed to git, so git cannot tell) or a file under `sources/` gets `sha256:` (`node scripts/okf.js drift --sha256 <file>`); a file in a git repository gets `blob:` (`--hash <file>`), or is cited at a commit; an ordinary web page gets no hash, only `last_modified` or the date read, and `stale_after` brings it back for review. Before a page moves to the team wiki, cite each `file:///` source by its copy in a repository or under `sources/`.'
+    ? `- Pin what can change, so ${okf('drift')} notices. The knowledge base is committed with this project, so cite a project file by its path relative to the page (e.g. \`../src/app.ts\`) and pin it with \`blob:\` (${okf('drift --hash <file>')}); a file under \`${at}sources/\` or outside the project (\`file:///…\`) gets \`sha256:\` (\`--sha256 <file>\`); an ordinary web page gets no hash, only \`last_modified\` or the date read, and \`stale_after\` brings it back for review.`
+    : `- Pin what can change, so ${okf('drift')} notices: a local file (\`file:///…\`; this folder is not committed to git, so git cannot tell) or a file under \`${at}sources/\` gets \`sha256:\` (${okf('drift --sha256 <file>')}); a file in a git repository gets \`blob:\` (\`--hash <file>\`), or is cited at a commit; an ordinary web page gets no hash, only \`last_modified\` or the date read, and \`stale_after\` brings it back for review. Before a page moves to the team wiki, cite each \`file:///\` source by its copy in a repository or under \`sources/\`.`
   return [
-    `# ${name}`,
-    '',
     nested === undefined
-      ? 'A knowledge base kept as an [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle: this folder is the bundle.'
-      : `A knowledge base kept as an [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle: this folder (\`${nested.path}/\` of the project) is the bundle. These rules apply to the bundle; the rest of the project keeps its own.`,
+      ? `${name} is a knowledge base kept as an [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle: this folder is the bundle.`
+      : `\`${at}\` is this project's knowledge base (${name}), kept as an [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle. These rules apply to the files under \`${at}\`; the rest of the project keeps its own.`,
     '',
-    '## Before writing',
+    'Before writing:',
     '',
-    '1. Read `SCHEMA.md`: page types, tags and this bundle\'s Team rules.',
-    '2. Read `index.md` so you update an existing page instead of writing a duplicate.',
-    '3. Read the newest entries of `log.md`.',
+    `1. Read \`${at}SCHEMA.md\`: page types, tags and the bundle's Team rules.`,
+    `2. Read \`${at}index.md\` so you update an existing page instead of writing a duplicate.`,
+    `3. Read the newest entries of \`${at}log.md\`.`,
     '',
-    '## Rules',
+    'Rules:',
     '',
     '- Write and change pages with the official `okf-generate` skill; answer questions from the bundle with `okf-consume`. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft `type: Query` page in `queries/`).',
     '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time).',
     '- Never mark content you wrote or changed as reviewed. Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
     '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',
     '- Deprecate, don\'t delete: a replaced page gets `status: deprecated` with `superseded_by` (merge, split, rename, move), or a `## Deprecation` section; archive it under `archive/` only once nothing links to it.',
-    '- Cite sources by URL in a page\'s `sources`; never copy a source into the bundle as Markdown (lint fails on a `type: Source` page or any Markdown under `sources/`). `sources/` only keeps files handed over as-is (a workbook, PDF, image), never edited.',
+    `- Cite sources by URL in a page's \`sources\`; never copy a source into the bundle as Markdown (lint fails on a \`type: Source\` page or any Markdown under \`sources/\`). \`${at}sources/\` only keeps files handed over as-is (a workbook, PDF, image), never edited.`,
     pin,
-    '- Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with `node scripts/okf.js move`.',
-    '- `scripts/`, this file and other hidden or tool folders are not pages.',
-    `- After editing, run ${nested === undefined ? '' : `from this folder (\`cd ${nested.path}\`) `}` + "`node scripts/okf.js links`, `index`, `log \"**Update**: …\"` and `lint`, and fix what lint reports (`lint --official` also runs the official validator, which needs Python and PyYAML).",
-    '',
-  ].join('\n')
+    `- Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with ${okf('move FROM TO')}.`,
+    nested === undefined ? '- This file and hidden or tool folders are not pages.' : '',
+    `- \`okf.js\` is the OKF toolchain shipped with the dsh-okf plugin; in DSH the session context gives the command that runs it (\`node <path>/okf.js …\`). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')}${nested === undefined ? '' : ' from the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`,
+  ].filter((line, index, all) => line !== '' || all[index - 1] !== '')
+}
+
+/**
+ * AGENTS.md for a knowledge base that is its own folder.
+ * @param name - its display name.
+ * @returns the text.
+ */
+function agentsText(name: string): string {
+  return [`# ${name}`, '', ...agentRules(name), ''].join('\n')
+}
+
+/**
+ * Put the knowledge base's section into a project's AGENTS.md: a new file when
+ * there is none, otherwise at its end (or in place of an earlier copy of the
+ * section), keeping the file's own line endings.
+ * @param file - the project's AGENTS.md.
+ * @param name - the knowledge base's display name.
+ * @param nested - where the knowledge base sits.
+ */
+async function writeProjectAgents(file: string, name: string, nested: NestedPlace): Promise<void> {
+  const existing = await readFile(file, 'utf8').catch(() => undefined)
+  const eol = existing?.includes('\r\n') === true ? '\r\n' : '\n'
+  const section = [SECTION_START(nested.path), `## Knowledge base (\`${nested.path}/\`)`, '', ...agentRules(name, nested), SECTION_END(nested.path)].join(eol)
+  if (existing === undefined || existing.trim() === '') {
+    await writeFile(file, `# AGENTS.md${eol}${eol}${section}${eol}`)
+    return
+  }
+  const start = existing.indexOf(SECTION_START(nested.path))
+  const stop = start < 0 ? -1 : existing.indexOf(SECTION_END(nested.path), start)
+  if (start >= 0 && stop >= 0) {
+    await writeFile(file, existing.slice(0, start) + section + existing.slice(stop + SECTION_END(nested.path).length))
+    return
+  }
+  await writeFile(file, `${existing.replace(/\s*$/, '')}${eol}${eol}${section}${eol}`)
 }
 
 /**
@@ -175,18 +217,17 @@ function agentsText(name: string, nested?: NestedPlace): string {
  */
 export async function initKnowledgeBase(folder: string, name: string, options: StarterOptions): Promise<StarterResult> {
   const root = folder
-  initBundle(root, { name: name.trim() || basename(folder) })
-  if (options.okfScript !== undefined && await isFile(options.okfScript)) {
-    await mkdir(join(folder, 'scripts'), { recursive: true })
-    await copyFile(options.okfScript, join(folder, 'scripts', 'okf.js'))
-  }
   const nested = options.nested
-  if (!(await isFile(join(folder, 'AGENTS.md')))) await writeFile(join(folder, 'AGENTS.md'), agentsText(name, nested))
-  if (!(await isFile(join(folder, '.gitignore')))) await writeFile(join(folder, '.gitignore'), '__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n')
-  // A bundle inside a project's repository is versioned with the project: no nested repository.
-  // No git init: a knowledge base need not be a repository (drift hashes files with
-  // `git hash-object`, which works anywhere, or sha256:). Inside a project's repository
-  // it is versioned with the project; elsewhere the person runs git init when they want history.
+  initBundle(root, { name: name.trim() || basename(folder) })
+  // No scripts/okf.js, .gitignore or git init: the plugin runs the toolchain from its own
+  // copy (the session context names it), and nothing needs a repository (drift uses
+  // sha256: or `git hash-object`, which works anywhere). Inside a project the rules go into
+  // the project's AGENTS.md, never a second one in the subfolder.
+  if (nested === undefined) {
+    if (!(await isFile(join(folder, 'AGENTS.md')))) await writeFile(join(folder, 'AGENTS.md'), agentsText(name))
+  } else {
+    await writeProjectAgents(join(nested.workspace, 'AGENTS.md'), name, nested)
+  }
   const gitInit = false
   const skill = options.setupSkill === undefined || options.setupSkill === '' ? undefined : options.setupSkill
   // A copy in a skill folder wins in DSH, so it is looked for first; then the plugin's own.
