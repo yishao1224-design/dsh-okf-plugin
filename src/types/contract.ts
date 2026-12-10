@@ -17,6 +17,9 @@
  *   (`packages/client/ui-workspace/src/client/rows/Rows.tsx`), which defaults to
  *   the folder name and must be non-empty and unique (`workspace/name-conflict`).
  * - `packages/client/ui-workspace/src/client/navigation.ts` — `uiWorkspace` (`connectWorkspace`, `openSession`).
+ * - `packages/client/ui-sidebar-right/src/client` (0.2.3) — `sidebarRightTabs.register`, the keyed
+ *   `sidebar.right.pane.tab` seat and its `useTabInfo` hook, `sidebarRight.openTabs`.
+ * - `packages/util/workspace-path/src/file-address.ts` — the `dsh-resource://file/session/…` address grammar.
  *
  * When a DSH upgrade moves one of these shapes, update only this file.
  */
@@ -154,6 +157,8 @@ export interface SlotMap {
   'conversation.session.header.utilities': { kind: 'list', scope: 'session' }
   /** Compact controls before the composer's submit action; rendered in blank sessions too. */
   'conversation.input.right': { kind: 'list', scope: 'session' }
+  /** One right-sidebar tab body, keyed by its tab type definition's `id`. */
+  'sidebar.right.pane.tab': { kind: 'keyed', scope: 'session' }
 }
 
 /** Any declared slot key. */
@@ -228,6 +233,92 @@ export interface UiWorkspaceService {
   startSession?(workspaceId?: string, options?: { readonly prompt?: string, readonly clearPreviousDraft?: boolean }): void
 }
 
+/** A guide card glyph's props. */
+export interface GuideIconProps {
+  readonly size?: number | string
+  readonly className?: string
+}
+
+/** One entry box a tab type puts on the right sidebar's guide page. */
+export interface SidebarRightGuideEntry {
+  readonly id: string
+  /** Ascending position among every type's entries. */
+  readonly order: number
+  readonly title: () => string
+  readonly description?: () => string
+  readonly icon?: (props: GuideIconProps) => unknown
+}
+
+/** A right-sidebar tab type (a page type when it names no `patterns`). */
+export interface SidebarRightTabDefinition {
+  /** Unique implementation id; the key its body registers under in `sidebar.right.pane.tab`. */
+  readonly id: string
+  /** What `openTab` names. */
+  readonly kind: string
+  readonly priority?: 'extension' | 'builtin' | 'fallback'
+  readonly keepMounted?: boolean
+  readonly title: (address: string) => string
+  readonly guide?: readonly SidebarRightGuideEntry[]
+}
+
+/** The tab-type registry (`ctx.sidebarRightTabs`), reduced to registration. */
+export interface SidebarRightTabsService {
+  register(definition: SidebarRightTabDefinition): () => void
+}
+
+/** One tab open in some session's right sidebar. */
+export interface SidebarRightOpenTab {
+  readonly sessionId: string
+  readonly tabId: string
+  readonly kind: string
+  /** For a file preview, its `dsh-resource://file/…` address. */
+  readonly contentId: string
+}
+
+/** A read-only observable value. */
+export interface ObservableSnapshot<V> {
+  getSnapshot(): V
+  subscribe(listener: () => void): () => void
+}
+
+/** The right-sidebar controller (`ctx.sidebarRight`), reduced to what this bundle reads. */
+export interface SidebarRightService {
+  /** Every open tab of every session; absent on older builds. */
+  readonly openTabs?: ObservableSnapshot<readonly SidebarRightOpenTab[]>
+}
+
+/** Where an open from a tab lands. */
+export interface SidebarRightTabPlacement {
+  readonly paneId?: string
+  readonly preferNewPane?: boolean
+  readonly revealIfOpened?: boolean
+  readonly replaceTab?: boolean
+}
+
+/** What one right-sidebar tab body learns from `useTabInfo()`. */
+export interface SidebarRightTabInfo {
+  readonly sidebar: { readonly expanded: boolean, readonly fullscreen: boolean }
+  readonly panel: { readonly id: string, readonly isFloating: boolean }
+  readonly tab: {
+    readonly id: string
+    readonly kind: string
+    /** Only the foreground session's selected, shown tab is visible. */
+    readonly visible: boolean
+    readonly actions: {
+      bindCommands?(commands: { readonly refresh?: () => void }): () => void
+      openResource(address: string, options?: SidebarRightTabPlacement & { readonly destination?: 'sidebar' | 'float' }): void
+    }
+  }
+}
+
+/** A context that reached the right sidebar's services. */
+export interface SidebarRightScope {
+  readonly sidebarRightTabs: SidebarRightTabsService
+  readonly sidebarRight: SidebarRightService
+  readonly slots: ClientContext['slots']
+  effect(callback: () => (() => void) | void, label?: string): () => void
+}
+
 /** A context that reached the optional browser services. */
 export interface ClientScope {
   readonly workspaces: WorkspacesService
@@ -243,6 +334,7 @@ export interface ClientContext {
    * Run `callback` once every named service exists, with a context that can
    * reach them; it is disposed when one goes away or this plugin unloads.
    */
+  inject(deps: readonly ['sidebarRightTabs', 'sidebarRight'], callback: (scope: SidebarRightScope) => void): unknown
   inject(deps: readonly string[], callback: (scope: ClientScope) => void): unknown
   slots: {
     inject(name: SlotKey, contribute: () => (() => void) | void): () => void

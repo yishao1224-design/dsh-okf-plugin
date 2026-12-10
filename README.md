@@ -55,6 +55,16 @@ Open a session and click **OKF**. The button sits in two places:
 - **Update** pulls the latest commit of a git bundle. If the local copy has edits, it refuses, and offers to overwrite them.
 - **Remove** forgets a bundle and detaches it from every session. For a git bundle it can also delete the downloaded checkout.
 
+### Wiki graph (right sidebar)
+
+DSH's right sidebar (the panel with Local changes, file previews and the terminal) gets a **Wiki graph** tab type: pick it on the sidebar's start page, next to Workspace files and New terminal. It draws the link graph of the bundle this session uses (another library bundle can be picked at the top), and refreshes by itself every few seconds while visible, so pages the agent writes appear as it writes them.
+
+- **Nodes** are pages, coloured by status (reviewed, unreviewed, draft, needs review including an overdue `stale_after`, deprecated) or, with **By type**, by `type`; bigger nodes have more links. Pages that are linked to but not written yet are hollow. **Sources** adds what pages cite in `sources` (URLs, local files) as small squares. The root `index.md`, `log.md` and `SCHEMA.md` are left out: they link to everything.
+- **Edges** are Markdown links (`/`-rooted from the bundle root, or relative to the page; `#anchors` ignored, links in code ignored), `[[wiki-links]]` resolved by file stem or title like `okf.js links`, `superseded_by` (dashed) and `sources` citations (dotted).
+- **Click** a node to spotlight its neighbours (**2 hops** widens it) and show a card with its path, type, status, link counts and description; **double-click** or **Open** opens the page in the sidebar's own file preview, in a new pane when there is room. Pages already open in this session's sidebar wear a ring. Search dims everything that does not match; Enter jumps to the first hit. Drag to pan, scroll to zoom, drag a node to pin it.
+
+The idea comes from Knowledge Compiler's vault-graph (Apache-2.0); no code is taken from it. The layout is a small force simulation on a canvas with no dependency (`src/client/graph.tsx`); the Host builds the graph (`GET /api/okf/graph?id=`, `src/host/graph.ts`). On a shell without the right sidebar's `sidebarRightTabs` service the tab simply is not registered.
+
 ### Editing a bundle
 
 A bundle is edited **where it already is**. There is no second copy.
@@ -343,6 +353,7 @@ dsh-okf-plugin/
 │   │   ├── git.ts        # remote parsing (GitHub / Azure DevOps), git runner, clone/pull
 │   │   ├── library.ts    # library.json, fetch/update/add/remove, session selections
 │   │   ├── bundle.ts     # bundle detection, catalog summary, safe page reads
+│   │   ├── graph.ts      # a bundle's link graph for the Wiki graph tab
 │   │   ├── frontmatter.ts# small YAML frontmatter reader (no dependencies)
 │   │   ├── knowledge.ts  # the per-session prompt context (team rules in maintenance sessions)
 │   │   ├── team.ts       # Team Wiki: project wikis, PR list, Maintain, New project wiki, Open pull request
@@ -365,6 +376,7 @@ dsh-okf-plugin/
 │       ├── store.ts      # the one store: library, selections, dialog state
 │       ├── components.tsx# session chip, dialog, add form, preview, page reader
 │       ├── team.tsx      # Team Wiki page, sidebar glyph, Open pull request button + dialog
+│       ├── graph.tsx     # Wiki graph tab in DSH's right sidebar (canvas force layout)
 │       ├── markdown.tsx  # markdown → React elements (no innerHTML)
 │       ├── styles.ts     # inline style table on the shell's --dsw-* tokens
 │       └── locales.ts    # the `okf` namespace copy (zh source of truth, en)
@@ -418,6 +430,8 @@ DSH_ROOT=D:/project/dsh node --import file:///D:/project/dsh/node_modules/tsx/di
 **`scripts/preview-server.mjs`** serves the built UI at `http://127.0.0.1:4317/`, backed by the real Host routes and real git, with a stand-in sidebar that holds the Team Wiki entry. Add `?panel=okf-team-wiki` to open the Team Wiki page, `?dark` for the dark theme and `?lang=zh` for Chinese; `--github-api <url>` points the Team Wiki at another GitHub API. With `DSH_ROOT` set it uses DSH's own theme CSS.
 
 ## Not verified yet
+
+- **The Wiki graph tab has not run in the live Harness yet.** Its registration follows DSH 0.2.3's `ui-sidebar-right` (`sidebarRightTabs.register`, the keyed `sidebar.right.pane.tab` seat, `useTabInfo`, `sidebarRight.openTabs`) and the file address grammar of `util/workspace-path`, read from source; it was checked in `preview-server.mjs` (light and dark) and `smoke.mjs`, not in a running DSH.
 
 - **The MCP server has not run on Cloud Run yet.** `deploy.sh` follows the gcloud reference and Google's docs (Cloud Storage volumes, Workload Identity Federation for GitHub, Gemini Enterprise's custom MCP data store with Cloud Run IAM) but has not been run against a project; the GCS mount, the GitHub OIDC sign-in from the hub and Gemini Enterprise's ID token are untested live.
 

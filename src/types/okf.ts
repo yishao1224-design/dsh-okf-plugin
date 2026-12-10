@@ -106,6 +106,46 @@ export interface PageSource {
   readonly title?: string
 }
 
+/** One node of a bundle's link graph. */
+export interface GraphNode {
+  /** A page or bundle file: its bundle-relative path (`concepts/foo.md`); an outside source: `file:<path>` or `url:<resource>`. */
+  readonly id: string
+  /** `page`: a written page; `missing`: linked to but not written; `source`: a cited source that is not a page. */
+  readonly kind: 'page' | 'missing' | 'source'
+  readonly title: string
+  readonly type?: string
+  readonly description?: string
+  /** Lifecycle stage (see host/stage.ts); an overdue `stale_after` reads as `needs_review`. */
+  readonly stage?: string
+  /** A person reviewed it, and the review is current. */
+  readonly reviewed: boolean
+  readonly tags?: readonly string[]
+  /** For a source: the `resource` as the page wrote it. */
+  readonly resource?: string
+}
+
+/** One edge of a bundle's link graph. */
+export interface GraphEdge {
+  readonly from: string
+  readonly to: string
+  /** `link`: a Markdown or wiki link; `supersedes`: `superseded_by`; `source`: a `sources` citation. */
+  readonly kind: 'link' | 'supersedes' | 'source'
+}
+
+/** GET graph: a bundle's link graph. */
+export interface GraphAnswer {
+  readonly bundleId: string
+  readonly name: string
+  /** Absolute bundle root on the Host, to build file addresses from. */
+  readonly root: string
+  readonly nodes: readonly GraphNode[]
+  readonly edges: readonly GraphEdge[]
+  /** True when the bundle had more pages than the graph lists. */
+  readonly truncated: boolean
+  /** Changes whenever a page is added, removed or modified. */
+  readonly stamp: string
+}
+
 /** POST body of open-file: a file of a bundle, opened with the Host machine's default app. */
 export interface OpenFileRequest {
   /** The library entry. */
@@ -232,6 +272,8 @@ export const ROUTES = {
   bundle: `${API_BASE}/bundle`,
   /** GET `?id=&path=`: one page. */
   page: `${API_BASE}/page`,
+  /** GET `?id=`: the bundle's link graph (`GraphAnswer`). */
+  graph: `${API_BASE}/graph`,
   /** POST `OpenFileRequest`: open a bundle file (a workbook, PDF, image kept under sources/) with its default app on the Host's machine. */
   openFile: `${API_BASE}/open-file`,
   /** GET `?sessionId=`: the selection, or null. POST `{ sessionId, bundleId|null }`: set or clear it. */

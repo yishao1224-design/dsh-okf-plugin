@@ -8,6 +8,7 @@
  */
 import { relative, ROUTES } from '../types/okf.ts'
 import type {
+  GraphAnswer,
   DiscardAnswer,
   ResetAnswer,
   AddLocalAnswer, BundleSummary, ChangesAnswer, EditWorkspaceAnswer, FetchRequest, LibraryEntry, MaintainAnswer, OpenPrAnswer, PageContent, PublishAnswer, ReviewAnswer, SyncAnswer,
@@ -224,6 +225,8 @@ export interface OkfStore {
   editAsWorkspace(id: string, prompt?: string): Promise<EditWorkspaceOutcome>
   summary(id: string): Promise<BundleSummary>
   page(id: string, path: string): Promise<PageContent>
+  /** A bundle's link graph, for the Wiki graph tab. */
+  graph(id: string): Promise<GraphAnswer>
   /** Load the Team Wiki status (connected repository, project wikis). */
   loadTeam(): Promise<void>
   connectTeam(request: { url: string, ref?: string, root?: string }): Promise<void>
@@ -514,6 +517,7 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
     },
     summary: id => call<BundleSummary>(fetcher, ROUTES.bundle, { query: { id } }),
     page: (id, path) => call<PageContent>(fetcher, ROUTES.page, { query: { id, path } }),
+    graph: id => call<GraphAnswer>(fetcher, ROUTES.graph, { query: { id } }),
     loadTeam,
     async connectTeam(request) {
       const data = await call<TeamStatus>(fetcher, ROUTES.teamConnect, { method: 'POST', body: request, timeoutMs: GIT_TIMEOUT_MS })

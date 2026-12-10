@@ -8,7 +8,9 @@
  * registry that renders the `shell.overlay` entry, a fake session header
  * holding the `conversation.session.header.utilities` entry, and a fake sidebar
  * whose `sidebar.panellist` entries switch the main column to their `main`
- * panel (the Team Wiki page). `?panel=okf-team-wiki` opens it directly.
+ * panel (the Team Wiki page). `?panel=okf-team-wiki` opens it directly. A
+ * fake right sidebar column shows the Wiki graph tab (`sidebar.right.pane.tab`)
+ * for the preview session's bundle; `?rightbar=0` hides it.
  *
  * Theme: with DSH_ROOT set to a DSH checkout, the page loads DSH's own
  * design-platform.css, so the `--dsw-*` colors are the real ones. `?dark` on
@@ -76,6 +78,10 @@ const page = `<!doctype html>
   .composer { margin: 0 24px 24px; padding: 10px 12px; border: .5px solid var(--dsw-alias-border-l2); border-radius: 14px; }
   .composer .row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 18px; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
   #overlay { position: absolute; inset: 0; pointer-events: none; }
+  #rightbar { width: 440px; flex: none; display: flex; flex-direction: column; border-left: .5px solid var(--dsw-alias-border-l3); }
+  #rightbar .strip { display: flex; gap: 6px; padding: 6px 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); border-bottom: .5px solid var(--dsw-alias-border-l3); }
+  #rightbar .strip span[aria-current] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-active); border-radius: 6px; padding: 2px 8px; }
+  #rightbar-body { flex: 1; min-height: 0; }
 </style></head>
 <body>
 <div id="shell">
@@ -97,6 +103,7 @@ const page = `<!doctype html>
   <div class="composer"><div>Ask anything…</div><div class="row"><span id="input-right"></span><span>model ▾</span><span>⬆</span></div></div>
   <div id="overlay"></div>
 </div>
+<aside id="rightbar" hidden><div class="strip"><span>Local changes</span><span aria-current="page" id="rightbar-title"></span></div><div id="rightbar-body"></div></aside>
 </div>
 <script src="/react.js"></script>
 <script src="/react-dom.js"></script>
@@ -122,6 +129,8 @@ const page = `<!doctype html>
   const lang = new URLSearchParams(location.search).get('lang') || 'en'
   const t = (key, params = {}) => String(dictionaries[lang]?.[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, n) => String(params[n] ?? ''))
   const entries = []
+  const tabTypes = []
+  window.__openTabs = []
   let panelRoot
   const panels = {}
   window.selectPanel = (id) => {
@@ -133,7 +142,10 @@ const page = `<!doctype html>
   mod.apply({
     effect,
     // No DSH Workspace services here: Edit as workspace and Maintain show their by-hand fallback.
-    inject: (deps, callback) => { if (deps.join() === 'layout') callback({ layout: { selectPanel: window.selectPanel }, effect }) },
+    inject: (deps, callback) => {
+      if (deps.join() === 'layout') callback({ layout: { selectPanel: window.selectPanel }, effect })
+      if (deps.join() === 'sidebarRightTabs,sidebarRight') callback({ effect, sidebarRightTabs: { register: (definition) => { tabTypes.push(definition); return () => {} } }, sidebarRight: { openTabs: { getSnapshot: () => window.__openTabs, subscribe: () => () => {} } }, slots: { inject: (name, contribute) => contribute(), register: (options, component) => { entries.push({ options, component }); return () => {} } } })
+    },
     locale: { register: (ns, dict) => { dictionaries = dict; return () => {} }, getLocale: () => ({ active: lang }), bind: () => t },
     slots: { inject: (name, contribute) => contribute(), register: (options, component) => { entries.push({ options, component }); return () => {} } },
   })
@@ -150,6 +162,15 @@ const page = `<!doctype html>
       button.append(icon, document.createTextNode(options.label()))
       panellist.append(button)
       ReactDOM.createRoot(icon).render(React.createElement(component, { size: 15 }))
+      continue
+    }
+    if (options.name === 'sidebar.right.pane.tab') {
+      if (new URLSearchParams(location.search).get('rightbar') === '0') continue
+      const bar = document.getElementById('rightbar')
+      bar.hidden = false
+      document.getElementById('rightbar-title').textContent = tabTypes.find(type => type.id === options.key)?.title('') ?? options.key
+      const tabInfo = () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1', isFloating: false }, tab: { id: 't1', kind: 'okf-graph', visible: true, actions: { openResource: (address) => { console.log('openResource', address) } } } })
+      ReactDOM.createRoot(document.getElementById('rightbar-body')).render(React.createElement(component, { ...options.inject(sessionId), sessionId, t, useTabInfo: tabInfo }))
       continue
     }
     const target = { 'shell.overlay': 'overlay', 'conversation.session.header.utilities': 'utilities', 'conversation.input.right': 'input-right' }[options.name]
