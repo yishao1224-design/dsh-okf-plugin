@@ -7,7 +7,7 @@ It does four things:
 1. **Fetch** a bundle from a git remote (GitHub, Azure DevOps, or any git host) into a local library folder, and update it later.
 2. **Preview** any bundle in the library: stats, a filterable catalog, and a page reader.
 3. **Attach a bundle to a chat session**, so the agent in that session gets the bundle's catalog and folder each turn and reads the pages itself.
-4. **Run a team wiki** from the **Team Wiki** sidebar page: every project wiki in the team's wiki repository with its review counts and open pull requests, **New project wiki**, and **Maintain** (a session in the wiki's own workspace that ends in a pull request, which merges on its own when it only touches unreviewed pages). See [Team Wiki](#team-wiki).
+4. **Run a team wiki** from the **Wiki Workbench** sidebar page: every project wiki in the team's wiki repository with its review counts and open pull requests, **New project wiki**, and **Maintain** (a session in the wiki's own workspace that ends in a pull request, which merges on its own when it only touches unreviewed pages). See [Team Wiki](#team-wiki).
 
 Like the other `dsh_plugins` bundles it is a **standalone Harness bundle**. Nothing is imported from or written into a DSH source checkout.
 
@@ -99,10 +99,10 @@ The token goes to git as an `http.extraHeader` through `GIT_CONFIG_*` environmen
 
 ## Team Wiki
 
-The **Team Wiki** entry in the sidebar (under User stories) opens a page in the main column.
+The **Wiki Workbench** entry in the sidebar (under User stories; *Wiki 工作台* in the Chinese UI, formerly *Team Wiki*) opens a page in the main column.
 
 ```text
- Team Wiki · github.acme.com/acme/team-wiki (main)  [Refresh] [Change repository] [+ New project wiki]
+ Wiki Workbench · github.acme.com/acme/team-wiki (main)  [Refresh] [Change repository] [+ New project wiki]
  Project wikis | Local library
  ┌──────────────────────┬────────────────────────────────────────────────────────────────┐
  │ Onboarding           │ Payments  payments/                   [Open workspace] [Preview] │
@@ -180,7 +180,7 @@ Both take an optional `folder` (the wiki folder in the hub, e.g. `payments`). Wi
 
 To set one up:
 
-1. On the Team Wiki page, pick the project and press **Open workspace**. This opens a session in the project's maintenance workspace (`<libraryDir>/team/work/<folder>`; every round reuses that folder, so the session stays valid).
+1. On the Wiki Workbench page, pick the project and press **Open workspace**. This opens a session in the project's maintenance workspace (`<libraryDir>/team/work/<folder>`; every round reuses that folder, so the session stays valid).
 2. Give that session a permission preset that lets it edit files in the workspace and run `node scripts/okf.js` without asking, or each run waits for an approval.
 3. Ask it, for example: *"Every weekday at 09:00 Asia/Shanghai: call wiki_sync_from_code. If it gives a task, do it, then call wiki_open_pr with a one-sentence summary. If it is up to date, stop."* The model creates the reminder with `schedule_create`; it appears on DSH's **Automation tasks** page, where its time and text can be edited.
 
