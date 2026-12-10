@@ -10,8 +10,8 @@
  *
  * The toolchain treats `scripts/` and the project files (AGENTS.md, README.md …)
  * at the top of a bundle as tools, never pages. The plugin lays the bundle out
- * itself; the folder becomes a git repository (no commit) when git is
- * available, so it is a workspace the person can commit from.
+ * itself and runs no `git init`: the person makes it a repository when they
+ * want history (inside a project's repository it is versioned with the project).
  *
  * When DSH can see the setup skill (the official `okf-generate`, by default),
  * in one of its user skill folders or as one this plugin ships (see
@@ -20,7 +20,6 @@
  */
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { run } from './run.ts'
 import { initBundle } from '../okf/toolchain.ts'
 
 /** Entries an empty folder may still hold: OS litter and an empty git repository. */
@@ -92,9 +91,6 @@ export interface NestedPlace {
 export interface StarterOptions {
   /** The plugin's own `okf.js`, copied into the new folder as `scripts/okf.js`; undefined when this build has none. */
   readonly okfScript?: string
-  /** The git executable. */
-  readonly git: string
-  readonly timeoutMs: number
   /** A setup skill to prefill when it exists, e.g. `okf-generate`; undefined or '' never does. */
   readonly setupSkill?: string
   /** Where DSH looks for skills, highest priority first. */
@@ -119,7 +115,7 @@ export interface StarterResult {
   readonly prompt?: string
   /** The setup skill's instruction file, when `setup` is `skill`. */
   readonly skillFile?: string
-  /** True when the folder became a git repository (never for a bundle inside a project's repository). */
+  /** Always false now: the starter no longer runs `git init` (kept for older clients). */
   readonly gitInit: boolean
 }
 
@@ -188,24 +184,13 @@ export async function initKnowledgeBase(folder: string, name: string, options: S
   if (!(await isFile(join(folder, 'AGENTS.md')))) await writeFile(join(folder, 'AGENTS.md'), agentsText(name, nested))
   if (!(await isFile(join(folder, '.gitignore')))) await writeFile(join(folder, '.gitignore'), '__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n')
   // A bundle inside a project's repository is versioned with the project: no nested repository.
-  const gitInit = nested?.inRepo === true ? false : await gitInitOnce(folder, options)
+  // No git init: a knowledge base need not be a repository (drift hashes files with
+  // `git hash-object`, which works anywhere, or sha256:). Inside a project's repository
+  // it is versioned with the project; elsewhere the person runs git init when they want history.
+  const gitInit = false
   const skill = options.setupSkill === undefined || options.setupSkill === '' ? undefined : options.setupSkill
   // A copy in a skill folder wins in DSH, so it is looked for first; then the plugin's own.
   const skillFile = skill === undefined ? undefined : await findSkill(skill, options.skillRoots ?? []) ?? await options.bundledSkill?.(skill)
   if (skill !== undefined && skillFile !== undefined) return { root, setup: 'skill', prompt: setupPrompt(skill, nested), skillFile, gitInit }
   return { root, setup: 'toolchain', gitInit }
-}
-
-/**
- * Make a folder a git repository unless it is one; never fails.
- * @param folder - the folder.
- * @param options - git settings.
- * @returns whether the folder is a repository afterwards.
- */
-async function gitInitOnce(folder: string, options: StarterOptions): Promise<boolean> {
-  if (await stat(join(folder, '.git')).then(() => true, () => false)) return true
-  return run(options.git, ['init', '--quiet'], { cwd: folder, timeoutMs: options.timeoutMs }).then(() => true, (error: unknown) => {
-    console.warn('[okf] git init failed; the new knowledge base is not a repository:', error)
-    return false
-  })
 }

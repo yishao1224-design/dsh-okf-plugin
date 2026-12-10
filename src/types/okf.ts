@@ -173,7 +173,7 @@ export interface AddLocalAnswer {
     readonly setup: 'skill' | 'toolchain' | 'skeleton'
     /** Text to prefill the new session's composer with (the setup skill's `/name` invocation). */
     readonly prompt?: string
-    /** False when git was unavailable, so the folder is not a repository yet; always false for a subfolder of a repository. */
+    /** Always false: no `git init` runs any more (kept for older clients). */
     readonly gitInit: boolean
     /** True when the bundle was made in a subfolder of the chosen folder; `workspace` is then the project. */
     readonly nested?: boolean

@@ -361,8 +361,6 @@ export function openLibrary(options: LibraryOptions): Library {
     addLocal: request => serial(async () => {
       const starterOptions = (): Parameters<typeof initKnowledgeBase>[2] => ({
         ...options.okfScript === undefined ? {} : { okfScript: options.okfScript },
-        git: options.gitPath ?? 'git',
-        timeoutMs: options.gitTimeoutMs ?? 300_000,
         ...options.setupSkill === undefined ? {} : { setupSkill: options.setupSkill },
         ...options.skillRoots === undefined ? {} : { skillRoots: options.skillRoots },
         ...options.bundledSkill === undefined ? {} : { bundledSkill: options.bundledSkill },
