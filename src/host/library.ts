@@ -22,7 +22,8 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { findBundleRoots, findLocalBundleRoots, isBundleRoot } from './bundle.ts'
 import { checkoutPath, cloneNoCheckout, fastForward, GitError, listFiles, parseRemote, pull, showFile, topLevel, unsavedWork, unshallow } from './git.ts'
 import type { GitOptions } from './git.ts'
-import { initKnowledgeBase, isEmptyFolder } from './starter.ts'
+import type { AgentKitSource } from './agentkit.ts'
+import { initKnowledgeBase, isEmptyFolder, refreshAgentKit } from './starter.ts'
 import type { AddLocalAnswer, AddLocalRequest, EditWorkspaceAnswer, FetchRequest, GitProvider, LibraryEntry, SessionSelection } from '../types/okf.ts'
 
 /** A failure the routes turn into a 4xx with a code. */
@@ -83,6 +84,8 @@ export interface LibraryOptions {
   readonly skillRoots?: readonly string[]
   /** The instruction file of a skill the plugin serves to DSH itself, when it does. */
   readonly bundledSkill?: (name: string) => Promise<string | undefined>
+  /** The skills and okf.js a new local knowledge base gets in `.agents/skills/` beside its AGENTS.md. */
+  readonly agentKit?: AgentKitSource
 }
 
 /** Environment variables a token is read from, most specific first. */
@@ -361,6 +364,7 @@ export function openLibrary(options: LibraryOptions): Library {
         ...options.setupSkill === undefined ? {} : { setupSkill: options.setupSkill },
         ...options.skillRoots === undefined ? {} : { skillRoots: options.skillRoots },
         ...options.bundledSkill === undefined ? {} : { bundledSkill: options.bundledSkill },
+        ...options.agentKit === undefined ? {} : { agentKit: options.agentKit },
       })
       const wanted = resolve(request.path.trim())
       let info
@@ -426,6 +430,13 @@ export function openLibrary(options: LibraryOptions): Library {
       }
       data.entries.push(entry)
       await save(data)
+      if (created === undefined && options.agentKit !== undefined) {
+        // A knowledge base made here before: bring the agent kit it got then up to date
+        // (the kit sits beside AGENTS.md: in the bundle, the chosen folder or the repository top).
+        const top = await topLevel(wanted, gitOptions('git')).catch(() => undefined)
+        const homes = [...new Set([root, wanted, ...top === undefined ? [] : [canonical(top)]])]
+        for (const home of homes) await refreshAgentKit(home, options.agentKit).catch(() => undefined)
+      }
       return created === undefined ? { entry } : { entry, created }
     }),
 

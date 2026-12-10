@@ -555,6 +555,8 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     setupSkill: settings.setupSkill ?? 'okf-generate',
     skillRoots,
     bundledSkill,
+    // New local knowledge bases carry the skills and toolchain for agents other than DSH's.
+    agentKit: { skillsDir: skillsRoot, okfScript: fileURLToPath(new URL('./okf.js', import.meta.url)) },
   })
   const knowledge = {
     indexChars: count(settings.indexChars, 8000, 'indexChars'),

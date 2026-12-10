@@ -90,7 +90,7 @@ switch (command) {
     const official = flags.has('official')
     if (official) {
       const here = dirname(fileURLToPath(import.meta.url))
-      const validator = flag('validator') ?? [join(process.cwd(), 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'skills', 'okf-generate', 'scripts', 'validate.py')].find(path => existsSync(path))
+      const validator = flag('validator') ?? [join(process.cwd(), 'skills', 'okf-generate', 'scripts', 'validate.py'), join(process.cwd(), '.agents', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'okf-generate', 'scripts', 'validate.py')].find(path => existsSync(path))
       const python = flag('python') ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
       const result = validator === undefined ? { ran: false, errors: [], warnings: [], infos: [], skipped: 'no skills/okf-generate/scripts/validate.py found' } : runOfficialValidator(root, validator, python)
       if (result.ran) {
