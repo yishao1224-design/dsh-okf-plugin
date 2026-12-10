@@ -95,7 +95,7 @@ function text(value: string): TextBlock[] {
  */
 async function wikiOf(team: Team, named: string | undefined, exec: ToolRunContext): Promise<string> {
   const status = await team.status()
-  if (status.team === undefined) throw new Error('No team wiki repository is connected. Connect one on the Team Wiki page first.')
+  if (status.team === undefined) throw new Error('No team wiki repository is connected. Connect one on the Wiki Workbench page first.')
   const folders = status.wikis.filter(wiki => wiki.missing !== true).map(wiki => wiki.folder)
   if (named !== undefined) {
     const folder = named.replace(/^\/+|\/+$/g, '')
