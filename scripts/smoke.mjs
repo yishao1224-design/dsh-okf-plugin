@@ -19,6 +19,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -278,7 +279,15 @@ check(answer.body.created?.setup === 'toolchain' && answer.body.created?.prompt 
 check(!existsSync(join(blank, '.git')), 'a new knowledge base is not made a git repository')
 for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'AGENTS.md']) check(existsSync(join(blank, file)), `the new knowledge base has ${file}`)
 check(!existsSync(join(blank, 'scripts')) && !existsSync(join(blank, '.gitignore')), 'a new knowledge base carries no scripts/ and no .gitignore')
-check(readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('`okf.js lint`') && !readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('scripts/okf.js'), 'AGENTS.md runs the plugin toolchain, not a copy')
+check(readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('`node .agents/skills/okf-toolchain/okf.js lint`') && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('`.agents/skills/okf-generate/SKILL.md`') && !readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('scripts/okf.js'), 'AGENTS.md runs the kit toolchain by relative path, not scripts/')
+// A standalone knowledge base is its own root: the agent kit sits beside its AGENTS.md.
+for (const file of ['okf-generate/SKILL.md', 'okf-generate/scripts/validate.py', 'okf-generate/LICENSE.md', 'okf-consume/SKILL.md', 'okf-toolchain/SKILL.md', 'okf-toolchain/okf.js', '.dsh-okf.json']) check(existsSync(join(blank, '.agents', 'skills', ...file.split('/'))), `the standalone knowledge base has .agents/skills/${file}`)
+check(readFileSync(join(blank, '.agents', 'skills', 'okf-toolchain', 'okf.js'), 'utf8') === readFileSync(join(root, 'lib', 'okf.js'), 'utf8') && /^name: okf-toolchain$/m.test(readFileSync(join(blank, '.agents', 'skills', 'okf-toolchain', 'SKILL.md'), 'utf8')), 'the kit carries the plugin okf.js and a toolchain skill')
+{
+  // Any agent runs the copied toolchain from the folder, and it finds the copied validator.
+  const linted = spawnSync(process.execPath, [join('.agents', 'skills', 'okf-toolchain', 'okf.js'), 'lint', '--official'], { cwd: blank, encoding: 'utf8' })
+  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)') && !linted.stdout.includes('skipped'), `the kit toolchain lints the bundle with the kit validator: ${linted.stdout}${linted.stderr}`)
+}
 check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('never group pages by type'), 'a new knowledge base starts flat, and AGENTS.md says how folders come')
 check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version: "0.3"') && readFileSync(join(blank, 'index.md'), 'utf8').includes('title: "blank-kb"') && !existsSync(join(blank, 'okf')), 'the new index.md declares OKF 0.3 and the bundle title')
 check(!/^lifecycle:/m.test(readFileSync(join(blank, 'SCHEMA.md'), 'utf8')), 'the new SCHEMA.md has no lifecycle key')
@@ -302,11 +311,14 @@ check(answer.status === 200 && answer.body.entry.root === join(notEmpty, 'wiki')
 check(existsSync(join(notEmpty, 'wiki', 'SCHEMA.md')) && !existsSync(join(notEmpty, 'wiki', '.git')) && !existsSync(join(notEmpty, 'wiki', 'scripts')) && !existsSync(join(notEmpty, 'wiki', 'AGENTS.md')) && !existsSync(join(notEmpty, 'wiki', '.gitignore')) && !existsSync(join(notEmpty, '.git')), 'the wiki subfolder gets only the bundle: no scripts/, AGENTS.md, .gitignore or repository')
 {
   const made = readFileSync(join(notEmpty, 'AGENTS.md'), 'utf8')
-  check(made.startsWith('# AGENTS.md\n') && made.includes('<!-- dsh-okf:knowledge-base wiki -->') && made.includes('## Knowledge base (`wiki/`)') && made.includes('`okf.js lint --bundle wiki`') && made.includes('`wiki/SCHEMA.md`'), `a project without AGENTS.md gets one with the wiki section ${made}`)
+  check(made.startsWith('# AGENTS.md\n') && made.includes('<!-- dsh-okf:knowledge-base wiki -->') && made.includes('## Knowledge base (`wiki/`)') && made.includes('`node .agents/skills/okf-toolchain/okf.js lint --bundle wiki`') && made.includes('`wiki/SCHEMA.md`'), `a project without AGENTS.md gets one with the wiki section ${made}`)
+  check(existsSync(join(notEmpty, '.agents', 'skills', 'okf-generate', 'SKILL.md')) && existsSync(join(notEmpty, '.agents', 'skills', 'okf-toolchain', 'okf.js')) && !existsSync(join(notEmpty, 'wiki', '.agents')), 'the agent kit goes to the project root, not into the wiki subfolder')
 }
 await api('/api/okf/remove', { method: 'POST', body: { id: 'not-empty-wiki' } })
+rmSync(join(notEmpty, '.agents', 'skills', 'okf-toolchain', 'SKILL.md'))
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: notEmpty, initialize: true, subfolder: 'wiki' } })
 check(answer.status === 200 && answer.body.entry.root === join(notEmpty, 'wiki') && answer.body.created === undefined, `a wiki subfolder that is already a bundle is just added ${JSON.stringify(answer.body)}`)
+check(existsSync(join(notEmpty, '.agents', 'skills', 'okf-toolchain', 'SKILL.md')), 'adding it again restores a missing kit file')
 await api('/api/okf/remove', { method: 'POST', body: { id: 'not-empty-wiki' } })
 write(notEmpty, { 'docs/readme.txt': 'mine\n' })
 answer = await api('/api/okf/add-local', { method: 'POST', body: { path: notEmpty, initialize: true, subfolder: 'docs' } })
@@ -323,16 +335,40 @@ check(answer.status === 409 && answer.body.error.code === 'not-empty' && readdir
   check(answer.status === 200 && answer.body.entry.root === wiki && answer.body.entry.id === 'src-wiki' && answer.body.created?.gitInit === false && answer.body.created?.workspace === realpathSync.native(project), `in a repository the workspace is the project and no git init runs ${JSON.stringify(answer.body)}`)
   check(!existsSync(join(wiki, '.git')) && existsSync(join(wiki, 'SCHEMA.md')) && !existsSync(join(wiki, 'AGENTS.md')), 'no nested repository and no second AGENTS.md')
   const agents = readFileSync(join(project, 'AGENTS.md'), 'utf8')
-  check(agents.startsWith('# Project rules\r\n\r\nKeep it tidy.\r\n\r\n<!-- dsh-okf:knowledge-base src/docs/wiki -->\r\n## Knowledge base (`src/docs/wiki/`)\r\n') && agents.includes('`../src/app.ts`') && agents.includes('`okf.js index --bundle src/docs/wiki`') && !agents.includes('this folder is not committed to git') && !/[^\r]\n/.test(agents), `the wiki section is appended to the project AGENTS.md in its own line endings, pinning project files with blob: ${JSON.stringify(agents)}`)
-  // Adding it again (after removing it from the library) replaces the section, never doubles it.
+  check(agents.startsWith('# Project rules\r\n\r\nKeep it tidy.\r\n\r\n<!-- dsh-okf:knowledge-base src/docs/wiki -->\r\n## Knowledge base (`src/docs/wiki/`)\r\n') && agents.includes('`../src/app.ts`') && agents.includes('`node .agents/skills/okf-toolchain/okf.js index --bundle src/docs/wiki`') && !agents.includes('this folder is not committed to git') && !/[^\r]\n/.test(agents), `the wiki section is appended to the project AGENTS.md in its own line endings, pinning project files with blob: ${JSON.stringify(agents)}`)
+  check(existsSync(join(project, '.agents', 'skills', 'okf-consume', 'SKILL.md')) && !existsSync(join(project, 'src', '.agents')), 'in a repository the kit goes to the repository top, beside AGENTS.md')
+  // Adding it again (after removing it from the library) replaces the section, never doubles it,
+  // and refreshes the kit: a stale copy the plugin wrote is replaced, a file the person changed is
+  // kept (CRLF from a Windows checkout does not count as a change), a file an older kit had is removed.
   await api('/api/okf/remove', { method: 'POST', body: { id: 'src-wiki' } })
   rmSync(wiki, { recursive: true })
+  const kitDir = join(project, '.agents', 'skills')
+  const manifestFile = join(kitDir, '.dsh-okf.json')
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  const sha = text => createHash('sha256').update(text).digest('hex')
+  writeFileSync(join(kitDir, 'okf-toolchain', 'okf.js'), '// an older okf.js\n')
+  manifest.files['okf-toolchain/okf.js'] = sha('// an older okf.js\n')
+  write(kitDir, { 'okf-old/SKILL.md': 'retired\n' })
+  manifest.files['okf-old/SKILL.md'] = sha('retired\n')
+  writeFileSync(manifestFile, JSON.stringify(manifest))
+  writeFileSync(join(kitDir, 'okf-consume', 'SKILL.md'), `${readFileSync(join(kitDir, 'okf-consume', 'SKILL.md'), 'utf8')}\nOur team note.\n`)
+  const generateMd = readFileSync(join(root, 'skills', 'okf-generate', 'SKILL.md'), 'utf8')
+  writeFileSync(join(kitDir, 'okf-generate', 'SKILL.md'), generateMd.replace(/\r?\n/g, '\r\n'))
   answer = await api('/api/okf/add-local', { method: 'POST', body: { path: join(project, 'src'), initialize: true, subfolder: 'docs/wiki' } })
   const again = readFileSync(join(project, 'AGENTS.md'), 'utf8')
   check(answer.status === 200 && again === agents, `a second run leaves one wiki section ${JSON.stringify(again)}`)
+  check(readFileSync(join(kitDir, 'okf-toolchain', 'okf.js'), 'utf8') === readFileSync(join(root, 'lib', 'okf.js'), 'utf8'), 'a stale kit okf.js is replaced')
+  check(readFileSync(join(kitDir, 'okf-consume', 'SKILL.md'), 'utf8').endsWith('Our team note.\n'), 'a kit file the person changed is kept')
+  check(readFileSync(join(kitDir, 'okf-generate', 'SKILL.md'), 'utf8').includes('\r\n'), 'a CRLF checkout of an unchanged file is left alone')
+  check(!existsSync(join(kitDir, 'okf-old', 'SKILL.md')), 'a file an older kit wrote is removed')
+  check(readdirSync(kitDir).sort().join(',') === '.dsh-okf.json,okf-consume,okf-generate,okf-toolchain', `no duplicate kit folders ${readdirSync(kitDir).join(',')}`)
+  {
+    const kept = JSON.parse(readFileSync(manifestFile, 'utf8'))
+    check(kept.files['okf-old/SKILL.md'] === undefined && kept.files['okf-toolchain/okf.js'] === sha(readFileSync(join(root, 'lib', 'okf.js'))) && /^\d{4}\./.test(kept.toolchain), `the manifest records what the plugin wrote ${JSON.stringify(kept).slice(0, 300)}`)
+  }
   const linted = spawnSync(process.execPath, [join(root, 'lib', 'okf.js'), 'lint', '--bundle', 'src/docs/wiki'], { cwd: project, encoding: 'utf8' })
   check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)'), `the nested bundle lints clean: ${linted.stdout}${linted.stderr}`)
-  check(git(project, 'status', '--porcelain', '--untracked-files=all').split('\n').every(line => line.includes('src/docs/wiki/') || line.endsWith('AGENTS.md')), 'the project repository sees the wiki as its own files')
+  check(git(project, 'status', '--porcelain', '--untracked-files=all').split('\n').every(line => line.includes('src/docs/wiki/') || line.includes('.agents/skills/') || line.endsWith('AGENTS.md')), 'the project repository sees the wiki and the kit as its own files')
   await api('/api/okf/remove', { method: 'POST', body: { id: 'src-wiki' } })
 }
 answer = await api('/api/okf/bundle', { query: { id: 'blank-kb' } })
