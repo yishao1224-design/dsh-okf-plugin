@@ -869,6 +869,15 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
   const [initialize, setInitialize] = useState(true)
   const firstWiki = data.wikis[0]?.folder
   const [template, setTemplate] = useState(firstWiki === undefined ? 'default' : `copy:${firstWiki}`)
+  const library = useOkf(store).library
+  // Local knowledge bases the person added from a folder: the ones New project wiki can move in whole.
+  const locals = library.entries.filter(entry => entry.origin.kind === 'local' && entry.team === undefined && entry.teamWiki === undefined)
+  const importing = template.startsWith('import:') ? locals.find(entry => entry.id === template.slice('import:'.length)) : undefined
+  const pickTemplate = (value: string): void => {
+    setTemplate(value)
+    const local = value.startsWith('import:') ? locals.find(entry => entry.id === value.slice('import:'.length)) : undefined
+    if (local !== undefined && name.trim() === '') setName(local.name)
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const shownFolder = folderTouched ? folder : slugify(name)
@@ -880,10 +889,12 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
     store.createWiki({ name: name.trim(), folder: shownFolder, template, ...repo.trim() === '' ? {} : { repo: repo.trim() }, ...owner.trim() === '' ? {} : { owner: owner.trim() }, ...summary.trim() === '' ? {} : { summary: summary.trim() }, ...initialize && repo.trim() !== '' ? { initialize: true } : {} }).then((outcome) => {
       setBusy(false)
       const init = initText(outcome, t)
+      const moved = outcome.answer.imported
+      const importLine = moved === undefined ? '' : `\n${t('team.imported', { name: moved.name, files: moved.files, migrated: moved.migrated, errors: moved.errors, warnings: moved.warnings })}`
       const prText = outcome.answer.pr?.pr !== undefined
         ? t('team.createdPr', { number: outcome.answer.pr.pr.number })
         : outcome.answer.prError !== undefined ? t('team.createdNoPr', { reason: outcome.answer.prError }) : t('team.createdNext')
-      store.setNotice({ kind: outcome.answer.prError === undefined ? 'ok' : 'error', text: `${t('team.created', { name: outcome.answer.record.wikiName, branch: outcome.answer.record.branch })} ${prText}${outcome.opened ? '' : `\n${manualText(outcome, t)}`}${init === undefined ? '' : `\n${init.text}`}` })
+      store.setNotice({ kind: outcome.answer.prError === undefined ? 'ok' : 'error', text: `${t('team.created', { name: outcome.answer.record.wikiName, branch: outcome.answer.record.branch })} ${prText}${outcome.opened ? '' : `\n${manualText(outcome, t)}`}${importLine}${init === undefined ? '' : `\n${init.text}`}` })
       onClose()
     }, (failure: unknown) => {
       setBusy(false)
@@ -921,10 +932,16 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
             <span>{t('team.newInitialize')}<br /><span style={st('note')}>{t('team.newInitializeHint')}</span></span>
           </label>
           <label style={st('label')} htmlFor="okf-new-template">{t('team.newTemplate')}</label>
-          <select id="okf-new-template" style={{ ...st('select'), maxWidth: '100%' }} value={template} onChange={(event) => { setTemplate(event.target.value) }}>
+          <select id="okf-new-template" style={{ ...st('select'), maxWidth: '100%' }} value={template} onChange={(event) => { pickTemplate(event.target.value) }}>
             {data.wikis.map(wiki => <option key={wiki.folder} value={`copy:${wiki.folder}`}>{t('team.templateCopy', { name: wiki.name })}</option>)}
             <option value="default">{t('team.templateDefault')}</option>
+            {locals.length > 0 && (
+              <optgroup label={t('team.templateImportGroup')}>
+                {locals.map(entry => <option key={entry.id} value={`import:${entry.id}`}>{t('team.templateImport', { name: entry.name })}</option>)}
+              </optgroup>
+            )}
           </select>
+          {importing !== undefined && <div style={st('note')}>{t('team.importHint', { path: importing.root })}</div>}
           <ol style={st('twSteps')}>
             <li>{t('team.newStep1', { branch: `wiki/new-${shownFolder || '…'}-…` })}</li>
             <li>{t('team.newStep2')}</li>

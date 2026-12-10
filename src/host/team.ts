@@ -39,7 +39,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { judge } from './eligibility.ts'
 import type { ChangedFile } from './eligibility.ts'
 import { parsePage, text as metaText } from './frontmatter.ts'
@@ -58,10 +58,10 @@ import type { Library } from './library.ts'
 import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
 import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
-import { appendLog, expandLinks, formatLint, initBundle, lint as lintBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
+import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
 import type {
-  ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
+  ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, ImportSummary, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
   PullsAnswer, PullView, TeamConfig, TeamStatus, WikiDetail, WikiPage, WikiStats,
 } from '../types/okf.ts'
 
@@ -200,6 +200,12 @@ interface ProjectInfo {
 export interface CreateRequest {
   readonly name: string
   readonly folder?: string
+  /**
+   * How the bundle starts: `default` (the starter SCHEMA.md), `copy:<folder>`
+   * (another project wiki's SCHEMA.md) or `import:<library id>` (a local
+   * knowledge base from the Library, moved in whole: its pages, SCHEMA.md,
+   * log.md and source files, migrated to the current OKF rules).
+   */
   readonly template?: string
   /** The project's code repository, for the registry row. */
   readonly repo?: string
@@ -1486,7 +1492,9 @@ export function openTeam(options: TeamOptions): Team {
       if (await openRecordOf(data, folder) !== undefined) throw new LibraryError('exists', `A workspace for ${folder} is already open. Use Maintain on it.`, 409)
       const template = request.template ?? 'default'
       let schemaFrom: string | undefined
-      if (template.startsWith('copy:')) {
+      let importFrom: LibraryEntry | undefined
+      if (template.startsWith('import:')) importFrom = await importable(template.slice('import:'.length))
+      else if (template.startsWith('copy:')) {
         schemaFrom = template.slice('copy:'.length)
         if (!projects.some(project => project.folder === schemaFrom) || !(await isFile(join(mainDir, schemaFrom, 'SCHEMA.md')))) throw new LibraryError('unknown-wiki', `There is no project wiki at ${schemaFrom} to copy SCHEMA.md from.`, 404)
       }
@@ -1495,7 +1503,10 @@ export function openTeam(options: TeamOptions): Team {
       await ensureToolchain(record.workspace)
       const skill = await options.setupSkill?.().catch(() => undefined)
       // The plugin lays the bundle out; the setup skill, when there is one, fills in the schema in the session.
-      await scaffold(record.workspace, folder, name, schemaFrom === undefined ? undefined : join(mainDir, schemaFrom, 'SCHEMA.md'), request.summary?.trim() || undefined)
+      const imported = importFrom === undefined
+        ? undefined
+        : await importBundle(importFrom, record.workspace, folder, name, request.summary?.trim() || undefined)
+      if (imported === undefined) await scaffold(record.workspace, folder, name, schemaFrom === undefined ? undefined : join(mainDir, schemaFrom, 'SCHEMA.md'), request.summary?.trim() || undefined)
       // Register the project in the hub's AGENTS.md (created when missing).
       const agents = join(record.workspace, 'AGENTS.md')
       const before = await readFile(agents, 'utf8').catch(() => '')
@@ -1510,18 +1521,89 @@ export function openTeam(options: TeamOptions): Team {
       }
       await writeFile(agents, addRegistryRow(source, { project: name, bundle: folder, ...repo === undefined ? {} : { repo }, ...owner === undefined ? {} : { owner }, ...summary === undefined ? {} : { summary } }))
       const entry = await options.library.put(entryFor(record))
-      return { record, entry, workspace: record.workspace, created: true, skill, copied: schemaFrom }
+      return { record, entry, workspace: record.workspace, created: true, skill, copied: schemaFrom, imported }
     })
     let init: Pick<MaintainAnswer, 'initialize' | 'initializeError'> = {}
     if (request.initialize === true) {
       init = await serial(() => checkoutCode(answer.record)).then(value => ({ initialize: value }), (error: unknown) => ({ initializeError: (error as Error).message }))
     }
-    const { skill, copied, ...opened } = answer
+    const { skill, copied, imported, ...opened } = answer
     // No pull request yet: like any round, the person presses Open pull request when the wiki is ready.
     // The prompt names okf-generate either way: as a slash command when DSH can see it, in words when not.
-    const prompt = wikiSetupPrompt(skill, opened.record, copied, init.initialize?.prompt)
-    return { ...opened, ...init, setup: { skill: skill ?? 'okf-generate', prompt } }
+    const prompt = imported === undefined
+      ? wikiSetupPrompt(skill, opened.record, copied, init.initialize?.prompt)
+      : importPrompt(skill, opened.record, imported, init.initialize?.prompt)
+    return { ...opened, ...init, ...imported === undefined ? {} : { imported }, setup: { skill: skill ?? 'okf-generate', prompt } }
   }
+
+  /**
+   * A Library entry New project wiki may move into the hub: a local
+   * knowledge base (not a Team Wiki workspace or base-branch copy) whose root
+   * holds SCHEMA.md and is not inside this page's own state.
+   * @param id - the entry's id.
+   * @returns the entry.
+   */
+  const importable = async (id: string): Promise<LibraryEntry> => {
+    const entry = await options.library.get(id).catch(() => undefined)
+    if (entry === undefined) throw new LibraryError('unknown-bundle', `There is no knowledge base "${id}" in the Library.`, 404)
+    if (entry.origin.kind !== 'local' || entry.team !== undefined || entry.teamWiki !== undefined) throw new LibraryError('not-local', `${entry.name} is not a local knowledge base; only one added from a local folder can be moved into the team wiki.`, 409)
+    const inside = (child: string, parent: string): boolean => {
+      const path = relative(resolve(parent), resolve(child))
+      return path === '' || (!path.startsWith('..') && !path.startsWith(sep) && !/^[a-z]:/i.test(path))
+    }
+    if (inside(entry.root, options.dir)) throw new LibraryError('not-local', `${entry.name} lives in the Team Wiki's own folder; it is already part of the team wiki.`, 409)
+    if (!(await isFile(join(entry.root, 'SCHEMA.md')))) throw new LibraryError('not-bundle', `${entry.name} has no SCHEMA.md at ${entry.root}; it is not an OKF bundle that can be moved.`, 409)
+    return entry
+  }
+
+  /**
+   * Move a local knowledge base into a new project wiki's folder: copy the
+   * bundle's files (never its tools, project files or hidden folders), bring
+   * them to the current OKF rules (`migrate`), name the wiki in SCHEMA.md,
+   * rewrite index.md and log the import. The local folder is left as it is.
+   * @param from - the Library entry.
+   * @param repo - the workspace.
+   * @param folder - the bundle folder in the hub.
+   * @param name - the project's name.
+   * @param summary - the project's one-line summary, for index.md's description.
+   * @returns what was copied and what lint says now.
+   */
+  const importBundle = async (from: LibraryEntry, repo: string, folder: string, name: string, summary: string | undefined): Promise<ImportSummary> => {
+    const target = join(repo, ...folder.split('/'))
+    await mkdir(target, { recursive: true })
+    const files = bundleFiles(from.root)
+    for (const file of files) {
+      const to = join(target, relative(from.root, file))
+      await mkdir(dirname(to), { recursive: true })
+      await copyFile(file, to)
+    }
+    const migrated = migrateBundle(target).map(item => item.path)
+    await setWikiName(target, name)
+    const meta = summary === undefined ? { title: name } : { title: name, description: summary }
+    writeIndex(target, meta)
+    appendLog(target, `**Import**: Moved in from the local knowledge base ${from.name} (${String(files.length)} files${migrated.length > 0 ? `, ${String(migrated.length)} brought to OKF v0.3 by migrate` : ''}).`)
+    const report = lintBundle(target)
+    return { from: from.root, name: from.name, files: files.length, migrated: migrated.length, errors: report.errors.length, warnings: report.warnings.length }
+  }
+
+  /**
+   * The composer text for a project wiki moved in from a local knowledge base.
+   * @param skill - the skill, e.g. `okf-generate`.
+   * @param record - the new wiki's workspace record.
+   * @param imported - what the import did.
+   * @param code - the Initialize-from-code task to continue with, if any.
+   * @returns the prompt.
+   */
+  const importPrompt = (skill: string | undefined, record: MaintainRecord, imported: ImportSummary, code: string | undefined): string => [
+    `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki \`${record.wiki}/\` of this team wiki repository was moved in from the local knowledge base "${imported.name}": the plugin copied its ${String(imported.files)} files, ran \`okf.js migrate\`, set \`wiki_name\` in SCHEMA.md, rewrote index.md and logged the import. Lint now reports ${String(imported.errors)} error(s) and ${String(imported.warnings)} warning(s).`,
+    `Bring it in line with the hub's AGENTS.md (writing, review and curation rules), changing only \`${record.wiki}/\`:`,
+    `- Run \`node ${options.okfScript} lint --bundle ${record.wiki}\` and fix every error; tell me the warnings you leave.`,
+    '- Sources must be URLs the team can open: a page citing a file path on this machine, or a repository only I can reach, needs a shared URL (pinned to a commit for a repository file) or a note in the page that the source is not shared.',
+    '- Keep the pages\' content, status and `verified` entries as they are: do not rewrite pages or mark anything reviewed. Update SCHEMA.md\'s Domain for the team, and its Folders if the pages are already grouped by topic.',
+    ...code === undefined
+      ? ['When it is ready, tell me; I will press Open pull request.']
+      : ['Then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
+  ].join('\n')
 
   /**
    * The composer text that runs the setup skill for a new project wiki.
@@ -1615,6 +1697,15 @@ export function openTeam(options: TeamOptions): Team {
     await mkdir(target, { recursive: true })
     if (schemaFrom !== undefined) await copyFile(schemaFrom, join(target, 'SCHEMA.md'))
     initBundle(target, { name, description: summary ?? `The ${name} project wiki: what the project is, how it works, and how the team works on it.` })
+    await setWikiName(target, name)
+  }
+
+  /**
+   * Name the project wiki in its SCHEMA.md (`wiki_name`) and stamp `updated`.
+   * @param target - the bundle folder.
+   * @param name - the project's name.
+   */
+  const setWikiName = async (target: string, name: string): Promise<void> => {
     const schemaPath = join(target, 'SCHEMA.md')
     const schema = splitPage(await readFile(schemaPath, 'utf8'))
     if (schema !== undefined) {
