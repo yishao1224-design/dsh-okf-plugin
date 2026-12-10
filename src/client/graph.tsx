@@ -353,7 +353,9 @@ interface GraphViewProps {
  * @returns the view.
  */
 function GraphView({ graph, name, openPages, visible, t, onOpenPage, onOpenSource, onRefresh }: GraphViewProps): ReactNode {
-  const [colorBy, setColorBy] = useState<'stage' | 'type'>('stage')
+  // When every page has the same status (a new wiki is all drafts), status colours say
+  // nothing: start with type colours instead, if the pages have more than one type.
+  const [colorBy, setColorBy] = useState<'stage' | 'type'>(() => initialColoring(graph.nodes))
   const [showSources, setShowSources] = useState(false)
   const [twoHop, setTwoHop] = useState(false)
   const [query, setQuery] = useState('')
@@ -512,6 +514,18 @@ function GraphView({ graph, name, openPages, visible, t, onOpenPage, onOpenSourc
   )
 }
 
+/**
+ * The colouring a graph opens with: by status, unless every page shares one status and the pages have several types.
+ * @param nodes - the graph's nodes.
+ * @returns `stage` or `type`.
+ */
+export function initialColoring(nodes: readonly GraphNode[]): 'stage' | 'type' {
+  const pages = nodes.filter(node => node.kind === 'page')
+  const stages = new Set(pages.map(stageKey))
+  const types = new Set(pages.map(node => node.type ?? ''))
+  return stages.size <= 1 && types.size > 1 ? 'type' : 'stage'
+}
+
 /** Props of {@link GraphCanvas}. */
 interface GraphCanvasProps {
   readonly nodes: readonly GraphNode[]
@@ -591,9 +605,11 @@ function GraphCanvas({ nodes, edges, colorOf, lit, matches, selected, openPages,
       minX = Math.min(minX, node.x); minY = Math.min(minY, node.y)
       maxX = Math.max(maxX, node.x); maxY = Math.max(maxY, node.y)
     }
-    const pad = 30
-    const scale = Math.min(2, Math.max(0.05, Math.min((width - pad * 2) / Math.max(1, maxX - minX), (height - pad * 2) / Math.max(1, maxY - minY))))
-    view.current = { scale, x: width / 2 - ((minX + maxX) / 2) * scale, y: height / 2 - ((minY + maxY) / 2) * scale }
+    // Room for the labels: half a label beside the outermost nodes, one line under the lowest.
+    const padX = 64
+    const padY = 30
+    const scale = Math.min(2, Math.max(0.05, Math.min((width - padX * 2) / Math.max(1, maxX - minX), (height - padY * 2 - 14) / Math.max(1, maxY - minY))))
+    view.current = { scale, x: width / 2 - ((minX + maxX) / 2) * scale, y: (height - 14) / 2 - ((minY + maxY) / 2) * scale }
   }, [])
 
   const center = useCallback((id: string) => {
@@ -729,16 +745,38 @@ function GraphCanvas({ nodes, edges, colorOf, lit, matches, selected, openPages,
           ctx.lineWidth = 2 / scale
           ctx.stroke()
         }
-        const labelled = few || scale > 1.8 || id === chosen || id === hoverRef.current || (on !== undefined && on.has(id) && on.size <= 40) || (found !== undefined && found.has(id) && found.size <= 40)
-        if (labelled && !faded) {
-          ctx.globalAlpha = 0.9
-          ctx.fillStyle = ink
-          ctx.font = `${String(11 / scale)}px system-ui, sans-serif`
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'top'
-          const label = node.node.title.length > 28 ? `${node.node.title.slice(0, 27)}…` : node.node.title
-          ctx.fillText(label, node.x, node.y + node.radius + 2 / scale)
-        }
+      }
+      // Labels, in screen space: every page is named by default; where two would
+      // overlap, the more important one wins (focus, hover, search hits, then the
+      // most linked). Zoomed far out only the focused ones keep their names.
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      ctx.font = '11px system-ui, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.fillStyle = ink
+      const hovered = hoverRef.current
+      const rank = (node: SimNode): number => {
+        const id = node.node.id
+        if (id === chosen) return 1e9
+        if (id === hovered) return 1e8
+        if (on?.has(id) === true || found?.has(id) === true) return 1e6 + node.degree
+        return node.degree
+      }
+      const placed: Array<[number, number, number, number]> = []
+      for (const node of [...s().nodes].sort((a, b) => rank(b) - rank(a))) {
+        const id = node.node.id
+        if (dim(id)) continue
+        const important = id === chosen || id === hovered || on?.has(id) === true || found?.has(id) === true
+        if (!few && !important && scale < 0.45) continue
+        const label = node.node.title.length > 24 ? `${node.node.title.slice(0, 23)}…` : node.node.title
+        const width = ctx.measureText(label).width
+        const cx = node.x * scale + x
+        const top = (node.y + node.radius) * scale + y + 2
+        const box: [number, number, number, number] = [cx - width / 2 - 2, top - 1, cx + width / 2 + 2, top + 13]
+        if (!important && placed.some(([l, t, r, b]) => box[0] < r && box[2] > l && box[1] < b && box[3] > t)) continue
+        placed.push(box)
+        ctx.globalAlpha = important ? 1 : 0.85
+        ctx.fillText(label, cx, top)
       }
       ctx.globalAlpha = 1
     }
