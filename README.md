@@ -265,6 +265,18 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 | `migrate [--dry-run]` | Bring a v0.2 bundle (or one with `lifecycle:` keys) to OKF 0.3, and replace capture pages with their URL |
 | `version` | Print `TOOLCHAIN_VERSION` and the OKF version |
 
+## Team wiki MCP server
+
+`lib/wiki-mcp.js` is a read-only [MCP](https://modelcontextprotocol.io) server over a team wiki hub, so agents outside DSH (Gemini Enterprise, Claude Code, Gemini CLI, Copilot) can use the same wikis. Five tools: `list_projects`, `search` (BM25, Chinese/Japanese included), `read_page`, `get_sources`, `lint`; every page comes with its trust (reviewed or not, stage, overdue). It reuses the plugin's own registry, frontmatter, review-state and lint code, and imports only Node built-ins.
+
+It runs as a team service on Cloud Run (Streamable HTTP, Cloud Run IAM), fed by `examples/wiki-sync-to-gcs.yml` in the hub, or locally over stdio against a clone:
+
+```sh
+node lib/wiki-mcp.js --stdio --wiki /path/to/hub
+```
+
+Deployment, access and client setup: [`deploy/cloudrun-mcp/README.md`](deploy/cloudrun-mcp/README.md).
+
 ## Config
 
 Optional settings go under the row in `cordis.patch.yml`. A patch replaces the whole `config` block.
@@ -309,7 +321,9 @@ dsh-okf-plugin/
 ├── build.mjs             # emits lib/index.js (Host), lib/client.js (browser), lib/check-pr.js (CI)
 ├── skills/               # the official okf-generate / okf-consume skills, pinned (npm run sync-skills)
 ├── examples/
-│   └── wiki-auto-merge.yml # CI workflow for the team wiki repository
+│   ├── wiki-auto-merge.yml # CI workflow for the team wiki repository
+│   └── wiki-sync-to-gcs.yml# hub → Cloud Storage, for the MCP server
+├── deploy/cloudrun-mcp/  # Dockerfile, deploy.sh and guide for the MCP server on Cloud Run
 ├── src/
 │   ├── index.ts          # Host: /api/okf/* routes, prompt context, Team Wiki tools
 │   ├── host/
@@ -329,6 +343,7 @@ dsh-okf-plugin/
 │   │   ├── azure.ts      # the same calls for Azure DevOps (pull requests, tags, statuses, auto-complete)
 │   │   └── run.ts        # git child processes with the token header
 │   ├── check-pr.ts       # CI checker -> lib/check-pr.js
+│   ├── mcp/              # team wiki MCP server -> lib/wiki-mcp.js (server, tools, wiki snapshot, BM25, tar.gz)
 │   ├── types/
 │   │   ├── okf.ts        # records and routes shared by both halves
 │   │   └── contract.ts   # vendored copy of the Harness contract faces used
@@ -344,6 +359,7 @@ dsh-okf-plugin/
     ├── smoke.mjs         # both halves end to end, no Harness needed
     ├── team-smoke.mjs    # the Team Wiki end to end against a bare repo + a fake GitHub API
     ├── ado-smoke.mjs     # the same against a fake Azure DevOps API
+    ├── mcp-smoke.mjs     # the MCP server over HTTP and stdio, plain folder and synced archives
     ├── harness-check.mjs # against DSH's real SystemPrompt + ToolRuntime (needs a checkout)
     └── preview-server.mjs# a dev page that mounts the built UI against the real Host routes
 ```
@@ -353,8 +369,8 @@ dsh-okf-plugin/
 ```sh
 npm install
 npm run typecheck
-npm run build      # -> lib/index.js + lib/client.js + lib/check-pr.js
-npm run smoke      # smoke.mjs, team-smoke.mjs, hub-smoke.mjs
+npm run build      # -> lib/index.js + lib/client.js + lib/check-pr.js + lib/okf.js + lib/wiki-mcp.js
+npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, ado-smoke, mcp-smoke
 ```
 
 `lib/` is committed on purpose. The profile installs the package as it is, with no build toolchain. The Host artifact may import only Node built-ins, and `build.mjs` fails if it imports anything else.
@@ -378,6 +394,8 @@ npm run smoke      # smoke.mjs, team-smoke.mjs, hub-smoke.mjs
 
 **`scripts/ado-smoke.mjs`** runs the pull request side against a fake Azure DevOps API, with the hub under `https://dev.azure.com/acme/Wiki/_git/team-wiki`: connect, Maintain, an eligible pull request (tagged, auto-complete on with squash), the PR list fetched from the source branch with statuses read (latest per context), a reviewed page edited (tag and auto-complete off, title kept), Mark reviewed with the PAT's account as reviewer, and a completed pull request that closes the workspace and moves the base branch clone. Every call is checked for the PAT and `api-version=7.1`.
 
+**`scripts/mcp-smoke.mjs`** runs `lib/wiki-mcp.js` on a two-project hub: initialize and version negotiation, notifications (202), GET refused (stateless), the five tools and their read-only annotations, Chinese search, trust fields (reviewed, draft, deprecated hidden unless asked), filters, page links and backlinks, `index.md` reads, path traversal refused, sources resolved to GitHub links at the synced commit, lint, foreign `Origin` refused, batches, reload on a new stamp, the optional bearer token, archive mode (a GNU tar with long names unpacked, a new archive swapped in and the old one removed, an archive outside the mount refused), and stdio.
+
 **`scripts/harness-check.mjs`** applies the built Host module next to DSH's real `SystemPrompt` and `ToolRuntime`, provided by sibling plugins as in the Harness. It checks that the module applies under strict injection, that `assemble({ agent })` carries the bundle for the right session only, that `wiki_sync_from_code` and `wiki_open_pr` reach the real registry and run through its pipeline (no `okf_*` tool does), and that disposal removes everything.
 
 ```sh
@@ -387,6 +405,8 @@ DSH_ROOT=D:/project/dsh node --import file:///D:/project/dsh/node_modules/tsx/di
 **`scripts/preview-server.mjs`** serves the built UI at `http://127.0.0.1:4317/`, backed by the real Host routes and real git, with a stand-in sidebar that holds the Team Wiki entry. Add `?panel=okf-team-wiki` to open the Team Wiki page, `?dark` for the dark theme and `?lang=zh` for Chinese; `--github-api <url>` points the Team Wiki at another GitHub API. With `DSH_ROOT` set it uses DSH's own theme CSS.
 
 ## Not verified yet
+
+- **The MCP server has not run on Cloud Run yet.** `deploy.sh` follows the gcloud reference and Google's docs (Cloud Storage volumes, Workload Identity Federation for GitHub, Gemini Enterprise's custom MCP data store with Cloud Run IAM) but has not been run against a project; the GCS mount, the GitHub OIDC sign-in from the hub and Gemini Enterprise's ID token are untested live.
 
 - **Browse…, the bundled skills and the prefilled `/okf-generate` have not run in a live Harness yet.** The Windows folder dialog was written from the .NET `FolderBrowserDialog` API and not run on Windows here; the skill provider follows `@deepseek-ai/dsh-skill`'s `registerProvider` contract and DSH's own Office provider, but whether an out-of-tree plugin reaches `ctx.skills` is unconfirmed (without it the setup falls back to the skill folders).
 - **The Team Wiki tools have not run from a real automation task yet.** `harness-check.mjs` registered and called them in DSH 0.2.1-rc.2's real `ToolRuntime`, and `hub-smoke.mjs` ran them against a stand-in GitHub Enterprise, but a Schedule reminder firing in a live maintenance session, with its permission preset, has not been tried.
