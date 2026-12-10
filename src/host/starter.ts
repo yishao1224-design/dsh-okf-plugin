@@ -5,13 +5,17 @@
  *     <folder>/            the folder IS the bundle:
  *       SCHEMA.md index.md log.md
  *       AGENTS.md          how an agent works in this knowledge base
+ *       .agents/skills/    the agent kit: okf-generate, okf-consume, okf-toolchain (okf.js)
  *
  *     <project>/           a subfolder of a project:
  *       AGENTS.md          the project's own, with a marked knowledge-base section appended
+ *       .agents/skills/    the agent kit, shared by every knowledge base of the project
  *       wiki/SCHEMA.md index.md log.md
  *
- * No toolchain copy, `.gitignore` or `git init`: the toolchain is the plugin's
- * own `okf.js` (the session context gives its command), and the person makes
+ * The agent kit (see `agentkit.ts`) puts the official skills and `okf.js`
+ * where any coding agent finds them, beside AGENTS.md, which names them by
+ * relative path; DSH sessions are also given the plugin's own `okf.js`. No
+ * `scripts/`, `.gitignore` or `git init`: the person makes
  * the folder a repository when they want history (inside a project's
  * repository it is versioned with the project). The toolchain treats project
  * files (AGENTS.md, README.md …) at the top of a bundle as tools, never pages.
@@ -24,6 +28,7 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { initBundle } from '../okf/toolchain.ts'
+import { type AgentKitResult, type AgentKitSource, hasAgentKit, KIT_DIR, KIT_OKF, writeAgentKit } from './agentkit.ts'
 
 /** Entries an empty folder may still hold: OS litter and an empty git repository. */
 const IGNORABLE = new Set(['.git', '.ds_store', 'thumbs.db', 'desktop.ini'])
@@ -102,6 +107,8 @@ export interface StarterOptions {
   readonly bundledSkill?: (name: string) => Promise<string | undefined>
   /** Set when the knowledge base is a subfolder of a project rather than a folder of its own. */
   readonly nested?: NestedPlace
+  /** The plugin's skills and okf.js, copied into `.agents/skills/` beside AGENTS.md; undefined copies nothing. */
+  readonly agentKit?: AgentKitSource
 }
 
 /** What the starter did. */
@@ -120,6 +127,8 @@ export interface StarterResult {
   readonly skillFile?: string
   /** Always false now: the starter no longer runs `git init` (kept for older clients). */
   readonly gitInit: boolean
+  /** What writing the agent kit did, when it was written. */
+  readonly agentKit?: AgentKitResult
 }
 
 /**
@@ -141,10 +150,11 @@ const SECTION_END = (path: string): string => `<!-- /dsh-okf:knowledge-base ${pa
  * @param nested - where it sits in a project, or undefined when the folder is the bundle.
  * @returns the Markdown lines, without a title.
  */
-function agentRules(name: string, nested?: NestedPlace): string[] {
+function agentRules(name: string, nested?: NestedPlace, kit = false): string[] {
   const at = nested === undefined ? '' : `${nested.path}/`
   const bundle = nested === undefined ? '' : ` --bundle ${nested.path}`
-  const okf = (command: string): string => `\`okf.js ${command}${bundle}\``
+  const okf = (command: string): string => kit ? `\`node ${KIT_OKF} ${command}${bundle}\`` : `\`okf.js ${command}${bundle}\``
+  const skill = (id: string): string => kit ? `\`${id}\` skill (\`${KIT_DIR}/${id}/SKILL.md\`)` : `\`${id}\` skill`
   const pin = nested?.inRepo === true
     ? `- Pin what can change, so ${okf('drift')} notices. The knowledge base is committed with this project, so cite a project file by its path relative to the page (e.g. \`../src/app.ts\`) and pin it with \`blob:\` (${okf('drift --hash <file>')}); a file under \`${at}sources/\` or outside the project (\`file:///…\`) gets \`sha256:\` (\`--sha256 <file>\`); an ordinary web page gets no hash, only \`last_modified\` or the date read, and \`stale_after\` brings it back for review.`
     : `- Pin what can change, so ${okf('drift')} notices: a local file (\`file:///…\`; this folder is not committed to git, so git cannot tell) or a file under \`${at}sources/\` gets \`sha256:\` (${okf('drift --sha256 <file>')}); a file in a git repository gets \`blob:\` (\`--hash <file>\`), or is cited at a commit; an ordinary web page gets no hash, only \`last_modified\` or the date read, and \`stale_after\` brings it back for review. Before a page moves to the team wiki, cite each \`file:///\` source by its copy in a repository or under \`sources/\`.`
@@ -161,7 +171,7 @@ function agentRules(name: string, nested?: NestedPlace): string[] {
     '',
     'Rules:',
     '',
-    '- Write and change pages with the official `okf-generate` skill; answer questions from the bundle with `okf-consume`. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft `type: Query` page in `queries/`).',
+    `- Write and change pages with the official ${skill('okf-generate')}; answer questions from the bundle with the ${skill('okf-consume')}${kit ? " (read each skill's SKILL.md first if your agent has not loaded it)" : ''}. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft \`type: Query\` page in \`queries/\`).`,
     '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time).',
     '- Never mark content you wrote or changed as reviewed. Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
     '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',
@@ -169,8 +179,11 @@ function agentRules(name: string, nested?: NestedPlace): string[] {
     `- Cite sources by URL in a page's \`sources\`; never copy a source into the bundle as Markdown (lint fails on a \`type: Source\` page or any Markdown under \`sources/\`). \`${at}sources/\` only keeps files handed over as-is (a workbook, PDF, image), never edited.`,
     pin,
     `- Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with ${okf('move FROM TO')}.`,
-    nested === undefined ? '- This file and hidden or tool folders are not pages.' : '',
-    `- \`okf.js\` is the OKF toolchain shipped with the dsh-okf plugin; in DSH the session context gives the command that runs it (\`node <path>/okf.js …\`). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')}${nested === undefined ? '' : ' from the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`,
+    ...nested === undefined ? ['- This file and hidden or tool folders (such as `.agents/`) are not pages.'] : [],
+    kit
+      ? `- The OKF toolchain is \`${KIT_OKF}\` (Node.js 18+, no install; the ${skill('okf-toolchain')} lists its commands). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')} from ${nested === undefined ? 'this folder' : 'the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`
+      : `- \`okf.js\` is the OKF toolchain shipped with the dsh-okf plugin; in DSH the session context gives the command that runs it (\`node <path>/okf.js …\`). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')}${nested === undefined ? '' : ' from the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`,
+    ...kit ? [`- \`${KIT_DIR}/\` is copied from the dsh-okf plugin and refreshed when a knowledge base is created or added here again; a file you change there is kept as it is.`] : [],
   ].filter((line, index, all) => line !== '' || all[index - 1] !== '')
 }
 
@@ -179,8 +192,8 @@ function agentRules(name: string, nested?: NestedPlace): string[] {
  * @param name - its display name.
  * @returns the text.
  */
-function agentsText(name: string): string {
-  return [`# ${name}`, '', ...agentRules(name), ''].join('\n')
+function agentsText(name: string, kit: boolean): string {
+  return [`# ${name}`, '', ...agentRules(name, undefined, kit), ''].join('\n')
 }
 
 /**
@@ -191,10 +204,10 @@ function agentsText(name: string): string {
  * @param name - the knowledge base's display name.
  * @param nested - where the knowledge base sits.
  */
-async function writeProjectAgents(file: string, name: string, nested: NestedPlace): Promise<void> {
+async function writeProjectAgents(file: string, name: string, nested: NestedPlace, kit: boolean): Promise<void> {
   const existing = await readFile(file, 'utf8').catch(() => undefined)
   const eol = existing?.includes('\r\n') === true ? '\r\n' : '\n'
-  const section = [SECTION_START(nested.path), `## Knowledge base (\`${nested.path}/\`)`, '', ...agentRules(name, nested), SECTION_END(nested.path)].join(eol)
+  const section = [SECTION_START(nested.path), `## Knowledge base (\`${nested.path}/\`)`, '', ...agentRules(name, nested, kit), SECTION_END(nested.path)].join(eol)
   if (existing === undefined || existing.trim() === '') {
     await writeFile(file, `# AGENTS.md${eol}${eol}${section}${eol}`)
     return
@@ -219,19 +232,35 @@ export async function initKnowledgeBase(folder: string, name: string, options: S
   const root = folder
   const nested = options.nested
   initBundle(root, { name: name.trim() || basename(folder) })
-  // No scripts/okf.js, .gitignore or git init: the plugin runs the toolchain from its own
-  // copy (the session context names it), and nothing needs a repository (drift uses
-  // sha256: or `git hash-object`, which works anywhere). Inside a project the rules go into
-  // the project's AGENTS.md, never a second one in the subfolder.
+  // No scripts/okf.js, .gitignore or git init: the agent kit beside AGENTS.md carries the
+  // skills and okf.js for any agent, DSH sessions also get the plugin's own copy, and nothing
+  // needs a repository (drift uses sha256: or `git hash-object`, which works anywhere).
+  // Inside a project the rules and the kit go to the project root, never into the subfolder.
+  const home = nested === undefined ? folder : nested.workspace
+  const agentKit = options.agentKit === undefined ? undefined : await writeAgentKit(home, options.agentKit)
+  const kit = agentKit !== undefined
   if (nested === undefined) {
-    if (!(await isFile(join(folder, 'AGENTS.md')))) await writeFile(join(folder, 'AGENTS.md'), agentsText(name))
+    if (!(await isFile(join(folder, 'AGENTS.md')))) await writeFile(join(folder, 'AGENTS.md'), agentsText(name, kit))
   } else {
-    await writeProjectAgents(join(nested.workspace, 'AGENTS.md'), name, nested)
+    await writeProjectAgents(join(nested.workspace, 'AGENTS.md'), name, nested, kit)
   }
   const gitInit = false
   const skill = options.setupSkill === undefined || options.setupSkill === '' ? undefined : options.setupSkill
   // A copy in a skill folder wins in DSH, so it is looked for first; then the plugin's own.
   const skillFile = skill === undefined ? undefined : await findSkill(skill, options.skillRoots ?? []) ?? await options.bundledSkill?.(skill)
-  if (skill !== undefined && skillFile !== undefined) return { root, setup: 'skill', prompt: setupPrompt(skill, nested), skillFile, gitInit }
-  return { root, setup: 'toolchain', gitInit }
+  const extra = agentKit === undefined ? {} : { agentKit }
+  if (skill !== undefined && skillFile !== undefined) return { root, setup: 'skill', prompt: setupPrompt(skill, nested), skillFile, gitInit, ...extra }
+  return { root, setup: 'toolchain', gitInit, ...extra }
+}
+
+/**
+ * Bring an existing knowledge base's agent kit up to the plugin's version,
+ * when the plugin wrote one there before (a folder the person set up some
+ * other way is left alone). Changed files are kept.
+ * @param home - the folder holding AGENTS.md: the project root, or the knowledge base itself.
+ * @param source - the plugin's files.
+ * @returns what changed, or undefined when there is no kit to refresh.
+ */
+export async function refreshAgentKit(home: string, source: AgentKitSource): Promise<AgentKitResult | undefined> {
+  return await hasAgentKit(home) ? writeAgentKit(home, source) : undefined
 }

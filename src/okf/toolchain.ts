@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.10.1'
+export const TOOLCHAIN_VERSION = '2026.12.10.2'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
