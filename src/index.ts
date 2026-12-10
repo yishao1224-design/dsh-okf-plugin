@@ -552,8 +552,6 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     dir: settings.libraryDir ?? join(dshHome(), 'okf'),
     ...settings.gitPath === undefined ? {} : { gitPath: settings.gitPath },
     gitTimeoutMs: count(settings.gitTimeoutMs, 300_000, 'gitTimeoutMs'),
-    // An empty local folder gets the same toolchain Set up the hub writes.
-    okfScript: fileURLToPath(new URL('./okf.js', import.meta.url)),
     setupSkill: settings.setupSkill ?? 'okf-generate',
     skillRoots,
     bundledSkill,
@@ -561,6 +559,8 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
   const knowledge = {
     indexChars: count(settings.indexChars, 8000, 'indexChars'),
     agentActor: settings.team?.agentActor ?? 'dsh/agent',
+    // A local knowledge base carries no scripts/okf.js; its sessions run the plugin's own.
+    okfScript: fileURLToPath(new URL('./okf.js', import.meta.url)),
   }
   const teamRow = settings.team ?? {}
   // The setup skill DSH can run now: a copy in a skill folder, else the one this plugin serves.

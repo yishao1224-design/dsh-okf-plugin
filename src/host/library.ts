@@ -77,8 +77,6 @@ export interface LibraryOptions {
   readonly gitTimeoutMs?: number
   /** Environment to read tokens from (a seam for tests). */
   readonly env?: NodeJS.ProcessEnv
-  /** The plugin's own okf.js, copied into a new knowledge base as scripts/okf.js. */
-  readonly okfScript?: string
   /** A skill that sets up a new knowledge base when DSH has it (default none); see `starter.ts`. */
   readonly setupSkill?: string
   /** DSH's skill folders, highest priority first, searched for `setupSkill`. */
@@ -360,7 +358,6 @@ export function openLibrary(options: LibraryOptions): Library {
 
     addLocal: request => serial(async () => {
       const starterOptions = (): Parameters<typeof initKnowledgeBase>[2] => ({
-        ...options.okfScript === undefined ? {} : { okfScript: options.okfScript },
         ...options.setupSkill === undefined ? {} : { setupSkill: options.setupSkill },
         ...options.skillRoots === undefined ? {} : { skillRoots: options.skillRoots },
         ...options.bundledSkill === undefined ? {} : { bundledSkill: options.bundledSkill },
@@ -398,7 +395,7 @@ export function openLibrary(options: LibraryOptions): Library {
           await mkdir(target, { recursive: true })
           const made = await initKnowledgeBase(target, request.name?.trim() || basename(wanted), {
             ...starterOptions(),
-            nested: { path: relative(workspace, canonical(target)).split(sep).join('/'), inRepo: top !== undefined },
+            nested: { path: relative(workspace, canonical(target)).split(sep).join('/'), inRepo: top !== undefined, workspace },
           })
           root = made.root
           created = { workspace, setup: made.setup, gitInit: made.gitInit, nested: true, ...made.prompt === undefined ? {} : { prompt: made.prompt } }

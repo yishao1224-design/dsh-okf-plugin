@@ -17,7 +17,7 @@
  * in-memory snapshot and a cache of each bundle's `index.md` that re-reads the
  * file when its modification time moves.
  */
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { publishedDir } from './publish.ts'
@@ -32,6 +32,8 @@ export interface KnowledgeOptions {
   readonly indexChars: number
   /** `generated.by` a Team Wiki maintenance session writes. Default `dsh/agent`. */
   readonly agentActor?: string
+  /** The plugin's own okf.js: the toolchain for a bundle that carries no scripts/okf.js. */
+  readonly okfScript?: string
 }
 
 /** Prompt-context order. In-tree contexts sit at 110-120; this follows them. */
@@ -136,17 +138,29 @@ function stripFrontmatter(source: string): string {
   return source.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/, '').trim()
 }
 
-/** The rules for editing a bundle from its own workspace. */
-const EDIT_RULES = [
-  "- You may edit this bundle: it is a git working copy inside this session's workspace. Keep it a valid OKF bundle:",
-  '  - Read SCHEMA.md, when present, before your first edit, and follow its conventions. Write and change pages with the official okf-generate skill (load it before your first edit; OKF v0.3). Never mark content you wrote yourself as reviewed.',
-  '  - Every page keeps its YAML frontmatter with at least type, title and description.',
-  '  - Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with `node scripts/okf.js move`.',
-  '  - A new page gets a line in index.md under the right section (`node scripts/okf.js index` writes it, and one index.md per folder). When you rename or remove a page, update index.md and the links that point at it.',
-  '  - Add one dated line per change to log.md, following its existing format (`node scripts/okf.js log "…"` when the bundle has scripts/okf.js).',
-  '  - Add the needs-review tag to a stable page you create or substantially change, unless the user says otherwise. Pages carry the OKF status field only (draft | stable | deprecated); never add a lifecycle key.',
-  '  - Do not commit or push unless the user asks. Leave the changes for the user to review with git diff.',
-]
+/**
+ * The rules for editing a bundle from its own workspace.
+ * @param root - the bundle root.
+ * @param okfScript - the plugin's own okf.js, for a bundle that carries no scripts/okf.js.
+ * @returns the lines.
+ */
+function editRules(root: string, okfScript: string | undefined): string[] {
+  const own = existsSync(join(root, 'scripts', 'okf.js'))
+  const okf = (command: string): string => (own || okfScript === undefined ? `\`node scripts/okf.js ${command}\`` : `\`node "${okfScript}" ${command} --bundle "${root}"\``)
+  return [
+    "- You may edit this bundle: it is a git working copy inside this session's workspace. Keep it a valid OKF bundle:",
+    '  - Read SCHEMA.md, when present, before your first edit, and follow its conventions. Write and change pages with the official okf-generate skill (load it before your first edit; OKF v0.3). Never mark content you wrote yourself as reviewed.',
+    '  - Every page keeps its YAML frontmatter with at least type, title and description.',
+    `  - Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with ${okf('move FROM TO')}.`,
+    `  - A new page gets a line in index.md under the right section (${okf('index')} writes it, and one index.md per folder). When you rename or remove a page, update index.md and the links that point at it.`,
+    own || okfScript !== undefined
+      ? `  - Add one dated line per change to log.md, following its existing format (${okf('log "…"')}).`
+      : '  - Add one dated line per change to log.md, following its existing format.',
+    ...own || okfScript === undefined ? [] : [`  - The OKF toolchain (\`okf.js\`, shipped with the dsh-okf plugin) is not copied into this bundle: run it as ${okf('<command>')}. After editing, run its links, index and lint commands and fix what lint reports.`],
+    '  - Add the needs-review tag to a stable page you create or substantially change, unless the user says otherwise. Pages carry the OKF status field only (draft | stable | deprecated); never add a lifecycle key.',
+    '  - Do not commit or push unless the user asks. Leave the changes for the user to review with git diff.',
+  ]
+}
 
 /**
  * Rules for a Team Wiki maintenance workspace. The review rule is the team's:
@@ -217,7 +231,7 @@ export function contextText(entry: LibraryEntry, index: string | undefined, opti
       ? `the project wiki ${entry.team.wiki} in a team wiki maintenance workspace${editable ? " (this session's workspace)" : `, ${entry.workspace ?? ''}`}`
       : editable ? "a git working copy in this session's workspace" : 'a folder on this machine'
   const editing = editable
-    ? entry.team !== undefined ? teamEditRules(options.agentActor ?? 'dsh/agent', entry.team) : EDIT_RULES
+    ? entry.team !== undefined ? teamEditRules(options.agentActor ?? 'dsh/agent', entry.team) : editRules(entry.root, options.okfScript)
     : entry.workspace === undefined
       ? ['- Do not edit files in the bundle.']
       : [`- Do not edit the bundle from this session. It is edited from its own workspace, ${entry.workspace}; if the user wants changes, tell them to open that workspace (OKF dialog → Open editing workspace).`]
