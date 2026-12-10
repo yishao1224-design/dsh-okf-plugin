@@ -50,6 +50,7 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
   const [tab, setTab] = useState<'wikis' | 'bundles'>('wikis')
   const [creating, setCreating] = useState(false)
   const [changingRepo, setChangingRepo] = useState(false)
+  const [resetting, setResetting] = useState(false)
   useEffect(() => {
     if (team.status.status === 'idle') void store.loadTeam()
   }, [store, team.status.status])
@@ -86,6 +87,7 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
     return (
       <div style={st('twPage')}>
         <PageHeader t={t} />
+        {team.notice !== undefined && <Notice store={store} notice={team.notice} t={t} />}
         <ConnectForm store={store} t={t} current={data.team} onDone={() => { setChangingRepo(false) }} onCancel={data.team === undefined ? undefined : () => { setChangingRepo(false) }} />
       </div>
     )
@@ -96,18 +98,15 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
       <PageHeader t={t} repo={data.team.name} branch={data.baseBranch}>
         <Button disabled={busy} title={data.refreshedAt === undefined ? undefined : t('team.refreshedAt', { at: new Date(data.refreshedAt).toLocaleString() })} onClick={() => { void store.refreshTeam() }}>{busy ? t('team.refreshing') : t('team.refresh')}</Button>
         <Button onClick={() => { setChangingRepo(true) }}>{t('team.changeRepo')}</Button>
+        {data.allowDiscard === true && <Button title={t('team.resetHint')} onClick={() => { setResetting(true) }}>{t('team.reset')}</Button>}
         {data.empty !== true && <Button variant="primary" onClick={() => { setCreating(true) }}>{t('team.new')}</Button>}
       </PageHeader>
       <div style={st('twTabs')} role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'wikis'} style={sx('twTab', tab === 'wikis' && 'twTabActive')} onClick={() => { setTab('wikis') }}>{t('team.tabWikis')}</button>
         <button type="button" role="tab" aria-selected={tab === 'bundles'} style={sx('twTab', tab === 'bundles' && 'twTabActive')} onClick={() => { setTab('bundles') }}>{t('team.tabBundles')}</button>
       </div>
-      {team.notice !== undefined && (
-        <div style={{ ...st('twNotice'), ...team.notice.kind === 'error' ? st('error') : { border: '0.5px solid var(--dsw-alias-state-success-primary)' } }}>
-          <span style={{ flex: 1, whiteSpace: 'pre-wrap' }}>{team.notice.text}</span>
-          <Button onClick={() => { store.setNotice(undefined) }} ariaLabel={t('dialog.close')}>×</Button>
-        </div>
-      )}
+      {resetting && <ResetControl store={store} data={data} t={t} onClose={() => { setResetting(false) }} />}
+      {team.notice !== undefined && <Notice store={store} notice={team.notice} t={t} />}
       {!data.hasToken && data.team.provider === 'github' && <div style={{ ...st('note'), margin: '8px 22px 0' }}>{t('team.noToken')}</div>}
       {!data.hasToken && data.team.provider === 'azure-devops' && <div style={{ ...st('note'), margin: '8px 22px 0' }}>{t('team.noTokenAzure')}</div>}
       {tab === 'wikis'
@@ -236,6 +235,79 @@ function WikisTab({ store, state, data, t, onCreate }: { readonly store: OkfStor
         {current === undefined
           ? <div style={st('empty')}>{t('team.pickWiki')}</div>
           : <WikiDetailPane key={current.folder} store={store} state={state} data={data} wiki={current} t={t} />}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The page's notice line.
+ * @param props - store, the notice.
+ * @returns the line.
+ */
+function Notice({ store, notice, t }: { readonly store: OkfStore, readonly notice: { readonly kind: 'ok' | 'error', readonly text: string }, readonly t: T }): ReactNode {
+  return (
+    <div style={{ ...st('twNotice'), ...notice.kind === 'error' ? st('error') : { border: '0.5px solid var(--dsw-alias-state-success-primary)' } }}>
+      <span style={{ flex: 1, whiteSpace: 'pre-wrap' }}>{notice.text}</span>
+      <Button onClick={() => { store.setNotice(undefined) }} ariaLabel={t('dialog.close')}>×</Button>
+    </div>
+  )
+}
+
+/**
+ * Delete local team wiki (testing, `team.allowDelete`): says what goes and
+ * what stays, offers to close the open rounds' pull requests (off by
+ * default: the hub is not touched), asks to type the repository's name, and
+ * asks once more when a round holds unsaved work.
+ * @param props - store, the status, close.
+ * @returns the panel.
+ */
+function ResetControl({ store, data, t, onClose }: { readonly store: OkfStore, readonly data: TeamStatus, readonly t: T, readonly onClose: () => void }): ReactNode {
+  const [typed, setTyped] = useState('')
+  const [closePulls, setClosePulls] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [unsaved, setUnsaved] = useState<string | undefined>(undefined)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const name = data.team?.name ?? ''
+  const rounds = data.maintains.length
+  const pulls = data.maintains.filter(record => record.pr !== undefined).length
+  const run = (force: boolean): void => {
+    setBusy(true)
+    setError(undefined)
+    store.resetTeam(force, closePulls).then((answer) => {
+      setBusy(false)
+      onClose()
+      const done = [
+        t('team.resetDone'),
+        closePulls && answer.pullsClosed > 0 ? t('team.resetPullsClosed', { count: answer.pullsClosed }) : '',
+        ...answer.notes,
+      ].filter(Boolean).join('\n')
+      store.setNotice({ kind: answer.notes.length > 0 ? 'error' : 'ok', text: done })
+    }, (failure: unknown) => {
+      setBusy(false)
+      if ((failure as { code?: string }).code === 'unsaved') setUnsaved((failure as Error).message)
+      else setError((failure as Error).message)
+    })
+  }
+  return (
+    <div style={{ ...st('note'), display: 'flex', flexDirection: 'column', gap: 6, margin: '8px 22px 0' }}>
+      <div>{t('team.resetExplain')}</div>
+      {rounds > 0 && <div>{t('team.resetRounds', { count: rounds, pulls })}</div>}
+      {pulls > 0 && (
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input type="checkbox" checked={closePulls} disabled={busy} onChange={(event) => { setClosePulls(event.target.checked) }} />
+          {t('team.resetClosePulls', { count: pulls })}
+        </label>
+      )}
+      <div>{t('team.resetConfirm', { name })}</div>
+      <input style={st('input')} value={typed} placeholder={name} aria-label={t('team.resetConfirm', { name })} onChange={(event) => { setTyped(event.target.value) }} />
+      {unsaved !== undefined && <div style={st('error')}>{unsaved}</div>}
+      {error !== undefined && <div style={st('error')}>{error}</div>}
+      <div style={st('row')}>
+        <Button variant="primary" disabled={busy || typed.trim() !== name} onClick={() => { run(unsaved !== undefined) }}>
+          {busy ? t('team.resetting') : unsaved === undefined ? t('team.reset') : t('team.resetAnyway')}
+        </Button>
+        <Button disabled={busy} onClick={onClose}>{t('team.cancel')}</Button>
       </div>
     </div>
   )

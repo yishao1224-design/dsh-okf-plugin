@@ -9,6 +9,7 @@
 import { relative, ROUTES } from '../types/okf.ts'
 import type {
   DiscardAnswer,
+  ResetAnswer,
   AddLocalAnswer, BundleSummary, ChangesAnswer, EditWorkspaceAnswer, FetchRequest, LibraryEntry, MaintainAnswer, OpenPrAnswer, PageContent, PublishAnswer, ReviewAnswer, SyncAnswer,
   PickFolderAnswer, PullsAnswer, SessionSelection, TeamStatus, WikiDetail,
 } from '../types/okf.ts'
@@ -244,6 +245,8 @@ export interface OkfStore {
   publishWiki(folder: string): Promise<PublishAnswer>
   /** Discard a project wiki's open round (testing): close its pull request, delete its branch and local folder. */
   discardWiki(folder: string, force: boolean): Promise<DiscardAnswer>
+  /** Delete all local Team Wiki state (testing); the page returns to Connect. With closePulls, open rounds' pull requests are closed too. */
+  resetTeam(force: boolean, closePulls: boolean): Promise<ResetAnswer>
   loadChanges(maintainId: string): Promise<void>
   openPr(maintainId: string, request: { title?: string, summary?: string }): Promise<OpenPrAnswer>
   openPrDialog(maintainId: string | undefined): void
@@ -568,6 +571,12 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       setTeam({ wikis: {} })
       void loadTeam()
       void loadPulls(true)
+      return answer
+    },
+    async resetTeam(force, closePulls) {
+      const answer = await call<ResetAnswer>(fetcher, ROUTES.teamReset, { method: 'POST', body: { force, closePulls }, timeoutMs: GIT_TIMEOUT_MS * 2 })
+      setTeam({ wikis: {}, changes: {}, pulls: { status: 'idle' } })
+      await Promise.all([refreshLibrary(), loadTeam()])
       return answer
     },
     async publishWiki(folder) {
