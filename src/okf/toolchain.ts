@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.10.2'
+export const TOOLCHAIN_VERSION = '2026.12.11'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -528,18 +528,30 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   const byKey = resolver(concepts)
   const known = new Set(files)
 
-  // Inbound links from every markdown file, reserved ones included.
+  // Links between pages. index.md and log.md (every folder's) list every page, so
+  // they count neither as a link to a page nor as citing a source file: a page is
+  // reachable only when another page's body links to it.
   const inbound = new Map<string, Set<string>>()
+  const outbound = new Map<string, Set<string>>()
   const cited = new Set<string>()
+  const pageFile = (target: string): boolean => known.has(target) && relative(root, target) !== 'SCHEMA.md'
+  const linkPages = (from: string, to: string): void => {
+    if (from === to) return
+    inbound.set(to, new Set([...inbound.get(to) ?? [], from]))
+    if (pageFile(to)) outbound.set(from, new Set([...outbound.get(from) ?? [], to]))
+  }
   for (const path of markdownFiles(root)) {
-    const reserved = RESERVED.has(path.split(sep).at(-1) ?? '')
-    const body = reserved ? read(path) ?? '' : parsePage(read(path) ?? '').body
-    for (const match of stripCode(body).matchAll(LINK_RE)) {
+    if (RESERVED.has(path.split(sep).at(-1) ?? '')) continue
+    const body = stripCode(parsePage(read(path) ?? '').body)
+    for (const match of body.matchAll(LINK_RE)) {
       const target = resolveTarget(match[1] ?? '', path, root)
       if (target === undefined) continue
-      inbound.set(target, new Set([...inbound.get(target) ?? [], path]))
-      // index.md lists every source file, so it does not count as citing one.
-      if (!reserved) cited.add(target)
+      linkPages(path, target)
+      cited.add(target)
+    }
+    for (const match of body.matchAll(WIKILINK_RE)) {
+      const found = resolveWikilink(match[1] ?? '', byKey, root)
+      if ('path' in found) linkPages(path, found.path)
     }
   }
   for (const page of concepts) {
@@ -551,7 +563,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
     const superseded = text(page.meta, 'superseded_by')
     const replacement = superseded === undefined ? undefined : resolveTarget(superseded, page.path, root)
-    if (replacement !== undefined) inbound.set(replacement, new Set([...inbound.get(replacement) ?? [], page.path]))
+    if (replacement !== undefined) linkPages(page.path, replacement)
   }
 
   for (const page of pages) {
@@ -667,7 +679,12 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       else warnings.push(`${r}: unexpanded wiki-link [[${match[1] ?? ''}]]; run 'okf.js links' (OKF readers do not follow [[…]])`)
     }
 
-    if (!inbound.has(page.path)) warnings.push(`${r}: orphan: no page links to it and no index.md lists it (run 'okf.js index')`)
+    // Archived pages are kept for history only; nothing has to reach them or lead on from them.
+    // Saved answers (Query pages) are found through queries/index.md, so no page has to link to them.
+    if (!archived) {
+      if (!inbound.has(page.path) && type.toLowerCase() !== 'query') warnings.push(`${r}: orphan: no other page links to it (index.md and log.md do not count); link it from a related page`)
+      if (!outbound.has(page.path)) infos.push(`${r}: dead end: it links to no other page; link the pages a reader goes to next`)
+    }
   }
 
   // Source files kept as-is: cited, dated, and small enough for git.
@@ -1183,8 +1200,9 @@ run \`index\`: each folder gets its own \`index.md\`.
     hurt, save a PDF snapshot under \`sources/\`, pin that with \`sha256:\`, and
     cite both.
 - **Link** related pages with ordinary relative Markdown links where it helps
-  the reader. There is no minimum; a page only must not be an orphan: another
-  page links to it, or an index lists it (\`okf.js index\` does that).
+  the reader. There is no minimum, but lint warns about an orphan (no other
+  page's body links to it; index.md and log.md do not count) and notes a dead
+  end (a page that links to no other page).
 - **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
   answer took real work and the user asks to keep it, write it with
   \`okf-generate\` as a \`type: Query\` page in \`queries/\`, \`status: draft\`: the question as
