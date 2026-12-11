@@ -284,7 +284,7 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 | Command | What it does |
 |---|---|
 | `init [--name N] [--description D]` | Lay out a new bundle (SCHEMA.md, index.md, log.md, `sources/`); pages start at the root |
-| `lint [--official] [--python P] [--validator V]` | Project rules (frontmatter, status, deprecation, `stale_after`, sources and footnotes, tags, links, orphans (a page no other page or index links to; no minimum link count), drift, index/log shape); `--official` adds the official `validate.py` findings (needs Python 3.9+ and PyYAML) |
+| `lint [--official] [--python P] [--validator V]` | Project rules (frontmatter, status, deprecation, `stale_after`, sources and footnotes, tags, links, orphans (warning: no other page's body links to it; `index.md` and `log.md` do not count), dead ends (info: a page that links to no other page); no minimum link count, drift, index/log shape); `--official` adds the official `validate.py` findings (needs Python 3.9+ and PyYAML) |
 | `index` | Regenerate the index files: each lists only its own folder (its pages and kept-as-is files, then its subfolders linked to their own `index.md`); the root one keeps its frontmatter (`okf_version`, title, description, license), the others have none |
 | `move FROM TO` | Move a page (`TO` ending in `/` keeps its name) and repoint every link and path field to it |
 | `links` | Expand `[[slug]]` shorthand to file-relative links |
