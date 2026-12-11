@@ -399,6 +399,8 @@ export interface MaintainRecord {
   /** The library entry the session selects. */
   readonly entryId: string
   readonly createdAt: string
+  /** Base commit `origin/<base>` was at when this round branched. */
+  readonly baseCommit?: string
   /** Made by New project wiki. */
   readonly isNew?: boolean
   readonly pr?: { readonly number: number, readonly url: string }

@@ -832,9 +832,65 @@ export function openTeam(options: TeamOptions): Team {
     return status()
   })
 
+  /**
+   * Reconcile an open round against the host PR state and the current `main/`
+   * checkout: closes rounds whose PR merged/closed, whose `isNew` wiki now
+   * exists on the base branch, or whose branch commits are ancestors of base.
+   */
+  const reconcileRecord = async (
+    data: TeamFile,
+    record: MaintainRecord,
+    opts?: { checkPr?: boolean, openPulls?: readonly PullSummary[] },
+  ): Promise<{ changed: boolean, merged: boolean }> => {
+    if (record.closed !== undefined) return { changed: false, merged: false }
+    if (!(await exists(join(record.workspace, '.git')))) {
+      Object.assign(record, { closed: 'closed' })
+      return { changed: true, merged: false }
+    }
+    const team = needTeam(data)
+    const host = pullHost(team)
+    if (opts?.checkPr !== false && record.pr !== undefined && host !== undefined) {
+      const stillOpen = opts?.openPulls?.some(pull => pull.number === record.pr?.number) ?? false
+      if (!stillOpen) {
+        const state = await host.pullState(record.pr.number).catch(() => 'open' as const)
+        if (state !== 'open') {
+          Object.assign(record, { closed: state })
+          if (state === 'merged') await fetchBaseInto(data, record)
+          return { changed: true, merged: state === 'merged' }
+        }
+      }
+    }
+    // Fallback when PR state wasn't tracked or couldn't be queried (e.g. merged
+    // directly on GitHub without DSH_OKF_GITHUB_TOKEN):
+    if (record.isNew === true && await exists(join(mainDir, ...record.wiki.split('/'), 'SCHEMA.md'))) {
+      Object.assign(record, { closed: 'merged' })
+      await fetchBaseInto(data, record)
+      return { changed: true, merged: true }
+    }
+    if (record.baseCommit !== undefined) {
+      const head = await git(record.workspace, ['rev-parse', 'HEAD']).catch(() => undefined)
+      if (head !== undefined && head !== record.baseCommit) {
+        const base = baseOf(data)
+        if (data.commit !== undefined) {
+          const remoteBase = await git(record.workspace, ['rev-parse', '--verify', '--quiet', `origin/${base}`]).catch(() => '')
+          if (remoteBase !== data.commit) await fetchBaseInto(data, record)
+        }
+        const ancestor = await git(record.workspace, ['merge-base', '--is-ancestor', head, `origin/${base}`]).then(() => true, () => false)
+        if (ancestor) {
+          Object.assign(record, { closed: 'merged' })
+          return { changed: true, merged: true }
+        }
+      }
+    }
+    return { changed: false, merged: false }
+  }
+
   const refresh = (): Promise<TeamStatus> => serial(async () => {
     const data = await load()
     await syncMain(data)
+    for (const record of data.maintains) {
+      await reconcileRecord(data, record, { checkPr: true })
+    }
     await checkCode(data)
     // Tidy what the older one-folder-per-round layout left behind.
     for (const folder of new Set(data.maintains.filter(record => record.closed !== undefined).map(record => record.wiki))) {
@@ -898,6 +954,7 @@ export function openTeam(options: TeamOptions): Team {
       } catch (error) {
         note = `fetch-failed: ${(error as Error).message}`
       }
+      let changed = false
       const views: PullView[] = []
       for (const pull of open) {
         const ref = `refs/okf-pr/${String(pull.number)}`
@@ -910,7 +967,11 @@ export function openTeam(options: TeamOptions): Team {
         } catch { /* listed without a verdict */ }
         const added = files.filter(file => file.status === 'added' && file.path.endsWith('/SCHEMA.md')).map(file => file.path.slice(0, -'/SCHEMA.md'.length))
         const wikis = [...new Set(files.map(file => wikiOfPath(file.path, projects, added)).filter((folder): folder is string => folder !== undefined))]
-        const record = data.maintains.find(candidate => candidate.branch === pull.headRef)
+        const record = data.maintains.find(candidate => candidate.closed === undefined && candidate.branch === pull.headRef)
+        if (record !== undefined && record.pr === undefined) {
+          Object.assign(record, { pr: { number: pull.number, url: pull.url } })
+          changed = true
+        }
         if (judged && wikis.length === 0 && record === undefined) continue
         let eligible = false
         let reasons: string[]
@@ -942,23 +1003,20 @@ export function openTeam(options: TeamOptions): Team {
         })
       }
       // A maintenance workspace whose pull request merged or closed is done.
-      let changed = false
       let merged = false
       for (const record of data.maintains) {
         if (record.pr === undefined || record.closed !== undefined || open.some(pull => pull.number === record.pr?.number)) continue
-        const state = await host.pullState(record.pr.number).catch(() => 'open' as const)
-        if (state === 'open') continue
-        Object.assign(record, { closed: state })
-        changed = true
-        if (state === 'merged') {
-          merged = true
-          await fetchBaseInto(data, record)
-        }
+        const res = await reconcileRecord(data, record, { checkPr: true, openPulls: open })
+        if (res.changed) changed = true
+        if (res.merged) merged = true
       }
       // A merged pull request moved the base branch: bring main/ up to it so
-      // the wiki list shows what merged without a manual refresh.
+      // the wiki list shows what merged without a manual refresh. Also sync
+      // when there are untracked open rounds (no PR recorded yet, e.g. merged
+      // directly on GitHub without a token).
       let mainMoved = false
-      if (merged) {
+      const hasUntracked = data.maintains.some(record => record.closed === undefined && record.pr === undefined)
+      if (merged || hasUntracked) {
         const before = data.commit
         try {
           await syncMain(data)
@@ -966,8 +1024,13 @@ export function openTeam(options: TeamOptions): Team {
         } catch (error) {
           console.warn('[okf] could not update the base branch after a merge:', error)
         }
+        for (const record of data.maintains) {
+          if (record.closed !== undefined) continue
+          const res = await reconcileRecord(data, record, { checkPr: false })
+          if (res.changed) changed = true
+        }
       }
-      if (changed) await save(data)
+      if (changed || mainMoved) await save(data)
       const answer: PullsAnswer = { pulls: views, at, ...note === undefined ? {} : { note }, ...changed || mainMoved ? { statusChanged: true } : {} }
       // Later cached reads have nothing new to report.
       pullsCache = { at: Date.now(), answer: { pulls: views, at, ...note === undefined ? {} : { note } } }
@@ -1362,16 +1425,8 @@ export function openTeam(options: TeamOptions): Team {
   const openRecordOf = async (data: TeamFile, folder: string): Promise<MaintainRecord | undefined> => {
     const record = data.maintains.find(item => item.wiki === folder && item.closed === undefined)
     if (record === undefined) return undefined
-    if (!(await exists(join(record.workspace, '.git')))) {
-      Object.assign(record, { closed: 'closed' })
-      return undefined
-    }
-    const team = needTeam(data)
-    const host = pullHost(team)
-    if (record.pr === undefined || host === undefined) return record
-    const state = await host.pullState(record.pr.number).catch(() => 'open' as const)
-    if (state === 'open') return record
-    Object.assign(record, { closed: state })
+    const res = await reconcileRecord(data, record, { checkPr: true })
+    if (!res.changed) return record
     pullsCache = undefined
     return undefined
   }
@@ -1442,6 +1497,7 @@ export function openTeam(options: TeamOptions): Team {
         throw error
       }
     }
+    const baseCommit = await git(target, ['rev-parse', 'HEAD']).catch(() => undefined)
     const record: MaintainRecord = {
       id,
       wiki: folder,
@@ -1451,6 +1507,7 @@ export function openTeam(options: TeamOptions): Team {
       // One library entry per project wiki, like its folder.
       entryId: `team-${wikiSlug(folder.replaceAll('/', '-')) || 'wiki'}`,
       createdAt: new Date().toISOString(),
+      ...baseCommit === undefined ? {} : { baseCommit },
       ...isNew ? { isNew: true } : {},
     }
     await sweepOld(data, folder, record.workspace)
