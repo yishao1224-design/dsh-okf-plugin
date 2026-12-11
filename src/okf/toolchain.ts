@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.10.2'
+export const TOOLCHAIN_VERSION = '2026.12.11'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -573,7 +573,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
       continue
     }
-    if (typesKnown !== undefined && !typesKnown.has(type)) warnings.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; add it there before first use`)
+    if (typesKnown !== undefined && !typesKnown.has(type)) errors.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; use a listed type, or have a person add it to the registry first`)
     // Pages live at the root or in a topic folder SCHEMA.md lists; sources/ and archive/ have fixed meanings.
     const folder = top.slice(0, -1).join('/')
     if (folder === '') {
@@ -1129,9 +1129,17 @@ particular to this bundle: its domain, page types, folders, tags and team rules.
 | \`Comparison\` | Structured X-vs-Y |
 | \`Query\` | A saved answer to a real question (see *Saved answers* below) |
 | \`Schema\` | This file only |
+| \`Project\` | The project as a whole: what it is for, its users, its main flows |
+| \`Architecture\` | How the components fit together and where data lives |
+| \`Module\` | One main module or service of the codebase and its job, files and interfaces |
+| \`Data Model\` | The entities the system stores or exchanges, and their fields |
+| \`Playbook\` | A procedure: how to build, run, test or deploy the project |
 
-A page's type is its \`type\` field; folders do not encode it. Add a type here
-before its first use (\`okf.js lint\` warns about an unlisted one).
+Every page's \`type\` is one of these, spelled exactly as listed; folders do not
+encode it. The example types in \`okf-generate\` do not apply to this bundle.
+Never make up a type: when none fits, use the closest one and say so. A new
+type is added to this table first, as a change a person agrees to and reviews;
+\`okf.js lint\` fails on a page whose type is not listed.
 
 # Folders
 

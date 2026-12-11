@@ -80,9 +80,9 @@ export async function findSkill(name: string, roots: readonly string[]): Promise
  */
 export function setupPrompt(skill: string, place?: NestedPlace): string {
   if (place !== undefined) {
-    return `/${skill} The folder \`${place.path}/\` of this project is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at its top level. Work in that folder, following the *Knowledge base (\`${place.path}/\`)* section of this project's AGENTS.md. Ask me what this knowledge base covers and which sources to read (this project's code and docs are the likely ones), then fill in SCHEMA.md (Domain, type registry, tag taxonomy) and write the first pages from those sources.`
+    return `/${skill} The folder \`${place.path}/\` of this project is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at its top level. Work in that folder, following the *Knowledge base (\`${place.path}/\`)* section of this project's AGENTS.md. Ask me what this knowledge base covers and which sources to read (this project's code and docs are the likely ones), then fill in SCHEMA.md's Domain and tag taxonomy (keep its Type registry as it is; ask me before adding a type) and write the first pages from those sources.`
   }
-  return `/${skill} This folder is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at the top level. Ask me what this knowledge base covers and which sources to read, then fill in SCHEMA.md (Domain, type registry, tag taxonomy) following AGENTS.md, and write the first pages from those sources.`
+  return `/${skill} This folder is a new, empty OKF v0.3 bundle: SCHEMA.md, index.md and log.md are laid out at the top level. Ask me what this knowledge base covers and which sources to read, then fill in SCHEMA.md's Domain and tag taxonomy following AGENTS.md (keep its Type registry as it is; ask me before adding a type), and write the first pages from those sources.`
 }
 
 /**
@@ -173,6 +173,7 @@ function agentRules(name: string, nested?: NestedPlace, kit = false): string[] {
     '',
     `- Write and change pages with the official ${skill('okf-generate')}; answer questions from the bundle with the ${skill('okf-consume')}${kit ? " (read each skill's SKILL.md first if your agent has not loaded it)" : ''}. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft \`type: Query\` page in \`queries/\`).`,
     '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time).',
+    "- Give every page a `type` from SCHEMA.md's *Type registry*, spelled exactly as listed; okf-generate's example types do not apply. Never make up a type: when none fits, use the closest one and tell the user; a new type goes into the registry first, as a SCHEMA.md change a person agrees to (lint fails on an unlisted type).",
     '- Never mark content you wrote or changed as reviewed. Record a `human:<id>` verification only when that person confirmed the content and gave you their id.',
     '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',
     '- Deprecate, don\'t delete: a replaced page gets `status: deprecated` with `superseded_by` (merge, split, rename, move), or a `## Deprecation` section; archive it under `archive/` only once nothing links to it.',
