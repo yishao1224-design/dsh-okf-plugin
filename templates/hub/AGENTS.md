@@ -34,9 +34,9 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   Keep existing `verified` entries: they are history.
 - **Types come from the registry.** Every page's `type` is one listed in the bundle's
   `SCHEMA.md` *Type registry*, spelled exactly as listed; the example types in
-  `okf-generate` do not apply here. Never make up a type: when none fits, use the
-  closest one and say so. A new type is added to the registry first, as a `SCHEMA.md`
-  change a person agrees to. `okf.js lint` fails on an unlisted type.
+  `okf-generate` do not apply here. Never make up a type: when none fits, ask the
+  person, and add a new type to the registry only after they agree, before any page
+  uses it. `okf.js lint` fails on an unlisted type.
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
 - **No captures in git.** Cite every source by its URL in the page's `sources[].resource`
