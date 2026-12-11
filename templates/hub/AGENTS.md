@@ -83,7 +83,9 @@ older than its `generated.at`. Anything else is unverified, however good it look
     the person it is ready for Mark reviewed, which also drops the `needs-review` tag;
   - changed: rewrite it as a draft, re-pin the sources you re-read
     (`node scripts/okf.js drift --hash <file>` for `blob:`, `--sha256 <file>` for `sha256:`);
-  - sources disagree: say so in the body, tag it `contested`, and ask a person;
+  - sources disagree: say so in the body, tag it `contested`, and ask a person; when the
+    disagreement needs more than a sentence, write a `Conflict` page (if the bundle's registry
+    lists that type) that links both sides, and link it from the contested page;
   - wrong or obsolete: deprecate it (see below).
 - When you find a contradiction or a moved source and cannot fix it now, tag the
   page `needs-review` and say why in the log entry.

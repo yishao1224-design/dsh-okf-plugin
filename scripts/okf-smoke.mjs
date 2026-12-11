@@ -132,7 +132,7 @@ try {
 
   // Types come from SCHEMA.md's registry: a made-up one fails lint; a listed one passes.
   writeFileSync(join(kb, 'invented.md'), '---\ntype: Design Doc\ntitle: Invented\ndescription: A made-up type.\nstatus: draft\nupdated: 2026-12-11\n---\n\n# Invented\n\nSee [widget](widget.md).\n')
-  writeFileSync(join(kb, 'model.md'), '---\ntype: Comparison\ntitle: Model\ndescription: A listed type.\nstatus: draft\nupdated: 2026-12-11\n---\n\n# Model\n\nSee [widget](widget.md).\n')
+  writeFileSync(join(kb, 'model.md'), '---\ntype: Conflict\ntitle: Model\ndescription: A listed type.\nstatus: draft\nupdated: 2026-12-11\n---\n\n# Model\n\nSee [widget](widget.md).\n')
   result = run(['lint'], kb)
   check(result.status !== 0 && /ERROR: \/invented\.md: type 'Design Doc' is not in SCHEMA\.md's type registry/.test(result.out) && !/model\.md: type/.test(result.out), `an unlisted type is an error, a listed one is not: ${result.out}`)
   rmSync(join(kb, 'invented.md'))
