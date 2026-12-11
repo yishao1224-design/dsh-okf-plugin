@@ -32,6 +32,11 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 - Every page an agent writes or changes is an unreviewed draft: `status: draft`,
   `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`, `updated: <today>`.
   Keep existing `verified` entries: they are history.
+- **Types come from the registry.** Every page's `type` is one listed in the bundle's
+  `SCHEMA.md` *Type registry*, spelled exactly as listed; the example types in
+  `okf-generate` do not apply here. Never make up a type: when none fits, ask the
+  person, and add a new type to the registry only after they agree, before any page
+  uses it. `okf.js lint` fails on an unlisted type.
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
 - **No captures in git.** Cite every source by its URL in the page's `sources[].resource`
@@ -78,7 +83,9 @@ older than its `generated.at`. Anything else is unverified, however good it look
     the person it is ready for Mark reviewed, which also drops the `needs-review` tag;
   - changed: rewrite it as a draft, re-pin the sources you re-read
     (`node scripts/okf.js drift --hash <file>` for `blob:`, `--sha256 <file>` for `sha256:`);
-  - sources disagree: say so in the body, tag it `contested`, and ask a person;
+  - sources disagree: say so in the body, tag it `contested`, and ask a person; when the
+    disagreement needs more than a sentence, write a `Conflict` page (if the bundle's registry
+    lists that type) that links both sides, and link it from the contested page;
   - wrong or obsolete: deprecate it (see below).
 - When you find a contradiction or a moved source and cannot fix it now, tag the
   page `needs-review` and say why in the log entry.

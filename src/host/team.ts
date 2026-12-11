@@ -1071,6 +1071,7 @@ export function openTeam(options: TeamOptions): Team {
       '- the data model and the important entities;',
       '- how to build, run, test and deploy it, with the exact commands;',
       '- conventions, pitfalls and open questions you noticed.',
+      'Give each page a type from SCHEMA.md\'s Type registry. If none fits, stop and ask me which type to use; add a new type to the registry only after I agree.',
       '',
       `Back every claim with the code: list the files a page relies on in its \`sources\`, each by its URL at this commit (resource: ${resource}), and cite each claim with a footnote whose label is the source id. Never copy a source into the wiki: no capture pages, nothing under \`${folder}/sources/\` (lint fails on a Markdown copy). Summarize; do not copy code wholesale.`,
       `Link the pages to each other with relative links, then run \`node ${options.okfScript} links --bundle ${folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
