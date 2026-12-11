@@ -585,7 +585,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
       continue
     }
-    if (typesKnown !== undefined && !typesKnown.has(type)) warnings.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; add it there before first use`)
+    if (typesKnown !== undefined && !typesKnown.has(type)) errors.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; use a listed type, or have a person add it to the registry first`)
     // Pages live at the root or in a topic folder SCHEMA.md lists; sources/ and archive/ have fixed meanings.
     const folder = top.slice(0, -1).join('/')
     if (folder === '') {
@@ -1143,12 +1143,16 @@ particular to this bundle: its domain, page types, folders, tags and team rules.
 |------|---------|
 | \`Concept\` | An idea, definition, method, or explanation |
 | \`Entity\` | A concrete nameable thing (person, org, system, dataset, tool) |
-| \`Comparison\` | Structured X-vs-Y |
+| \`Comparison\` | Structured X-vs-Y: options set side by side, each of them valid |
 | \`Query\` | A saved answer to a real question (see *Saved answers* below) |
+| \`Conflict\` | Contradictory claims about the same fact (sources or pages that disagree): what each says, the evidence, and how it was settled or that it is still open. To weigh options, use Comparison |
 | \`Schema\` | This file only |
 
-A page's type is its \`type\` field; folders do not encode it. Add a type here
-before its first use (\`okf.js lint\` warns about an unlisted one).
+Every page's \`type\` is one of these, spelled exactly as listed; folders do not
+encode it. The example types in \`okf-generate\` do not apply to this bundle.
+Never make up a type. When none fits, ask the owner: a new type is added to
+this table only after they agree, before any page uses it;
+\`okf.js lint\` fails on a page whose type is not listed.
 
 # Folders
 
