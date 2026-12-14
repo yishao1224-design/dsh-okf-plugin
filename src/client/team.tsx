@@ -58,15 +58,16 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
   useEffect(() => {
     if (data?.team !== undefined && team.pulls.status === 'idle') void store.loadPulls()
   }, [store, data?.team, team.pulls.status])
-  // While a workspace's pull request is open, notice when it merges: on coming
+  // While a maintenance round is active, notice when it merges: on coming
   // back to the window (e.g. from merging on GitHub) and every few minutes.
-  const waiting = data?.maintains.some(record => record.pr !== undefined) === true
+  const waiting = (data?.maintains.length ?? 0) > 0
   useEffect(() => {
     if (!waiting) return
-    const check = (): void => { if (store.getSnapshot().team.pulls.status !== 'loading') void store.loadPulls() }
-    const onFocus = (): void => { check() }
+    const check = (force = false): void => { if (store.getSnapshot().team.pulls.status !== 'loading') void store.loadPulls(force) }
+    const onFocus = (): void => { check(true) }
+    const onTick = (): void => { check(false) }
     window.addEventListener('focus', onFocus)
-    const timer = window.setInterval(check, PR_POLL_MS)
+    const timer = window.setInterval(onTick, PR_POLL_MS)
     return () => {
       window.removeEventListener('focus', onFocus)
       window.clearInterval(timer)
