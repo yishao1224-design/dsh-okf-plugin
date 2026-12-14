@@ -286,8 +286,13 @@ answer: {
 
 // ── Sync from code: Refresh notices new code commits; Sync diffs them and names the pages that cite them ──
 const codeBefore = init.initialize?.commit ?? ''
-git(origin, 'update-ref', 'refs/heads/main', `refs/heads/${record.branch}`)
+// Land the round's content on main as a squash would (a new commit, not the
+// branch itself), so the round stays open: a branch that is an ancestor of main
+// counts as merged and closes the round.
+const squashed = git(origin, 'commit-tree', `refs/heads/${record.branch}^{tree}`, '-p', 'refs/heads/main', '-m', 'Squash-merge the Initialize round')
+git(origin, 'update-ref', 'refs/heads/main', squashed)
 status = must(await api('/api/okf/team/refresh', { method: 'POST', body: {} }), 'refresh with code check')
+check(status.maintains.some(item => item.id === record.id), `a squash-merged look-alike leaves the round open: ${JSON.stringify(status.maintains.map(item => item.id))}`)
 let paymentsCode = status.wikis.find(wiki => wiki.folder === 'payments')?.code
 check(paymentsCode?.recorded === codeBefore && paymentsCode.head === codeBefore && paymentsCode.behind === undefined, `code in step: ${JSON.stringify(paymentsCode)}`)
 const upToDate = must(await api('/api/okf/team/sync', { method: 'POST', body: { folder: 'payments' } }), 'sync up to date')
