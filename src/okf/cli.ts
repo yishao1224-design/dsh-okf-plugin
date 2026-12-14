@@ -117,7 +117,7 @@ switch (command) {
     break
   }
   case 'log': {
-    const message = positional.join(' ').trim()
+    const message = unmojibake(positional.join(' ').trim())
     if (message === '') usage('log needs a message')
     const count = appendLog(root, message)
     console.log(`logged (${String(count)} entries total)`)
@@ -175,4 +175,31 @@ switch (command) {
   }
   default:
     usage(`unknown command '${command}'`)
+}
+
+/**
+ * Undo UTF-8 text read as Windows-1252 on its way in (Windows PowerShell 5.1
+ * passing a UTF-8 command line: `—` arrives as `â€”`, `中` as `ä¸­`). Only when
+ * the whole message maps back to bytes that are valid UTF-8; else unchanged.
+ * @param text - the message as received.
+ * @returns the repaired message, or the same text.
+ */
+function unmojibake(text: string): string {
+  if (!/[Â-ô][\u0080-¿ŒœŠšŸŽžƒˆ˜–—‘-‚“-„†-•…‰‹›€™]/.test(text)) return text
+  const high: Record<string, number> = {
+    '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8A, '‹': 0x8B, 'Œ': 0x8C, 'Ž': 0x8E,
+    '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98, '™': 0x99, 'š': 0x9A, '›': 0x9B, 'œ': 0x9C, 'ž': 0x9E, 'Ÿ': 0x9F,
+  }
+  const bytes: number[] = []
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    const byte = code <= 0xFF ? code : high[char]
+    if (byte === undefined) return text
+    bytes.push(byte)
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes))
+  } catch {
+    return text
+  }
 }

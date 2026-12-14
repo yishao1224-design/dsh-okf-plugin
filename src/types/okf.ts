@@ -404,6 +404,8 @@ export interface MaintainRecord {
   /** Made by New project wiki. */
   readonly isNew?: boolean
   readonly pr?: { readonly number: number, readonly url: string }
+  /** The commit Open pull request last pushed: edits after it are new work once the round ends. */
+  readonly pushed?: string
   /** Its pull request merged or closed; Maintain makes a fresh workspace. */
   readonly closed?: 'merged' | 'closed'
   /** Closed by Discard local round, not by its pull request. */
@@ -480,6 +482,11 @@ export interface ChangesAnswer {
   readonly record: MaintainRecord
   readonly files: readonly ChangedPage[]
   readonly uncommitted: number
+  /**
+   * The round is over, but its folder holds edits made after its pull request
+   * was pushed: Open pull request carries them to a new round and a new pull request.
+   */
+  readonly leftover?: boolean
   /** A title and summary built from the changed pages, for the dialog to prefill. */
   readonly suggested?: { readonly title: string, readonly summary: string }
 }
@@ -601,4 +608,6 @@ export interface OpenPrAnswer {
   readonly pr?: { readonly number: number, readonly url: string, readonly reused: boolean }
   readonly stamped: readonly string[]
   readonly notes: readonly string[]
+  /** The finished round's later edits went into this new round (its id): the session now maintains it. */
+  readonly round?: string
 }

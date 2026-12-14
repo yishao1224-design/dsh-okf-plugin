@@ -74,6 +74,11 @@ try {
   check(result.status === 0 && reindexed.includes('title: "Demo KB"') && reindexed.includes('description: "A demo."') && reindexed.includes('(widget.md)') && reindexed.includes('*(draft)*'), `index keeps the root frontmatter and lists pages ${reindexed}`)
   result = run(['log', 'Add: [Widget](widget.md)'], kb)
   check(result.status === 0 && /^## \d{4}-\d{2}-\d{2}$/m.test(readFileSync(join(kb, 'log.md'), 'utf8')), `log ${result.out}`)
+  // Windows PowerShell 5.1 hands a UTF-8 message over read as Windows-1252: log repairs it, and leaves real Latin-1 text alone.
+  run(['log', 'Update: dash \u00e2\u20ac\u201d \u00e4\u00b8\u00ad\u00e6\u2013\u2021'], kb)
+  run(['log', 'Update: caf\u00e9 \u2013 plain \u2014 \u4e2d\u6587'], kb)
+  const logged = readFileSync(join(kb, 'log.md'), 'utf8')
+  check(logged.includes('Update: dash \u2014 \u4e2d\u6587') && logged.includes('Update: caf\u00e9 \u2013 plain \u2014 \u4e2d\u6587') && !logged.includes('\u00e2\u20ac'), `log repairs mojibake ${logged}`)
   result = run(['lint'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle lints clean ${result.out}`)
   if (pythonOk) {

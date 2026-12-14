@@ -606,7 +606,14 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       }
     },
     async openPr(maintainId, request) {
-      const answer = await call<OpenPrAnswer>(fetcher, ROUTES.teamOpenPr, { method: 'POST', body: { id: maintainId, ...request }, timeoutMs: GIT_TIMEOUT_MS * 2 })
+      const answer = await call<OpenPrAnswer>(fetcher, ROUTES.teamOpenPr, { method: 'POST', body: { id: maintainId, ...request }, timeoutMs: GIT_TIMEOUT_MS * 2 }).catch(async (error: unknown) => {
+        // A finished round may have started the next one before failing (lint, a clash): the session follows it.
+        await refreshLibrary()
+        void loadTeam()
+        throw error
+      })
+      // The finished round's later edits went into a new round: the session's entry now points at it.
+      if (answer.round !== undefined) await refreshLibrary()
       void loadTeam()
       void loadPulls(true)
       return answer

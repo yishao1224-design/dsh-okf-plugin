@@ -535,7 +535,7 @@ writeFileSync(join(first.workspace, 'payments', 'scratch.md'), 'left over\n')
 const round2 = must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'payments' } }), 'maintain after merge')
 check(round2.created === true && round2.workspace === first.workspace && round2.record.branch !== first.record.branch && round2.entry.id === first.entry.id, `one folder per project: ${round2.workspace} vs ${first.workspace}`)
 check(git(round2.workspace, 'rev-parse', 'HEAD') === git(emptyOrigin, 'rev-parse', 'main') && git(round2.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === round2.record.branch, 'reset to the latest main on the new branch')
-check(!existsSync(join(round2.workspace, 'payments', 'scratch.md')) && git(round2.workspace, 'stash', 'list').includes('dsh-okf: left over on'), 'leftovers are stashed, not lost')
+check(readFileSync(join(round2.workspace, 'payments', 'scratch.md'), 'utf8') === 'left over\n' && git(round2.workspace, 'status', '--porcelain').includes('payments/scratch.md') && git(round2.workspace, 'stash', 'list') === '', 'edits left in the folder come along onto the new branch, not into a stash')
 const again2 = must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'payments' } }), 'maintain again')
 check(again2.created === false && again2.record.id === round2.record.id, 'an open round is reused')
 
@@ -625,6 +625,27 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     check(!after.maintains.some(record => record.id === again.record.id) && after.finished?.some(record => record.id === again.record.id) === true, 'the round moves to finished')
     const refused = await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } })
     check(refused.status === 409, `a finished round cannot open another pull request: ${JSON.stringify(refused.body)}`)
+
+    // The session keeps editing after the merge, one edit committed and one not: Open pull request on the
+    // finished round carries both onto a new branch from the latest main, in a new pull request.
+    writeFileSync(join(again.workspace, 'glossary', 'concepts', 'after-merge.md'), '---\ntype: Concept\ntitle: After merge\ndescription: Written after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# After merge\n')
+    git(again.workspace, 'add', '-A', '--', 'glossary')
+    git(again.workspace, '-c', 'user.name=Session', '-c', 'user.email=session@example.com', 'commit', '-qm', 'the session commits after the merge')
+    writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term, edited after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# Term\n\nMore.\n')
+    const left = must(await api('/api/okf/team/changes', { query: { id: again.record.id } }), 'changes after editing past the merge')
+    const leftPaths = left.files.map(file => file.path)
+    check(left.leftover === true && leftPaths.includes('glossary/concepts/after-merge.md') && leftPaths.includes('glossary/concepts/term.md') && !leftPaths.includes('scripts/okf.js'), `edits after the merge are offered for a new pull request: ${JSON.stringify({ leftover: left.leftover, leftPaths })}`)
+    const next = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr for edits after the merge')
+    check(next.round !== undefined && next.round !== again.record.id && next.pr?.reused === false && next.pr.number !== refreshed.pr?.number && next.branch !== again.record.branch, `a new round and a new pull request: ${JSON.stringify({ round: next.round, pr: next.pr, branch: next.branch })}`)
+    check(next.files.includes('glossary/concepts/after-merge.md') && next.files.includes('glossary/concepts/term.md') && next.notes.some(note => note.includes('already merged')), `it carries both edits, and says why: ${JSON.stringify({ files: next.files, notes: next.notes })}`)
+    check(git(again.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === next.branch && git(again.workspace, 'rev-parse', 'HEAD~1') === git(plainOrigin, 'rev-parse', 'main') && git(again.workspace, 'stash', 'list') === '', 'one commit on the new branch, on top of the merged main')
+    const nextStatus = must(await api('/api/okf/team'), 'status after the next round')
+    check(nextStatus.maintains.some(record => record.id === next.round && record.workspace === again.record.workspace) && nextStatus.finished?.some(record => record.id === again.record.id) === true, 'the new round is open in the same folder, the old one stays finished')
+    const library = must(await api('/api/okf/library'), 'library after the next round')
+    const entry = (Array.isArray(library) ? library : library.entries ?? []).find(item => item.id === again.entry.id)
+    check(entry?.team?.maintainId === next.round, `the session's library entry follows the new round: ${JSON.stringify(entry?.team)}`)
+    const done2 = must(await api('/api/okf/team/changes', { query: { id: again.record.id } }), 'changes of the old round after the next one')
+    check(done2.leftover === undefined && done2.files.length === 0, 'the old round has nothing left once its edits moved on')
   }
 }
 

@@ -1449,12 +1449,50 @@ export function openTeam(options: TeamOptions): Team {
     }
   }
 
+  /** The round that last used a folder: only its session's edits are still that folder's. */
+  const lastIn = (data: TeamFile, workspace: string): MaintainRecord | undefined => data.maintains.filter(record => record.workspace === workspace).at(-1)
+
+  /**
+   * Where a finished round's later edits start: the commit its pull request
+   * last pushed, while the folder's HEAD still descends from it; else HEAD.
+   * Commits a session made after that push are new work, like uncommitted edits.
+   */
+  const leftoverBase = async (record: MaintainRecord): Promise<string | undefined> => {
+    const head = await git(record.workspace, ['rev-parse', 'HEAD']).catch(() => undefined)
+    if (head === undefined) return undefined
+    const pushed = record.pushed ?? await git(record.workspace, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${record.branch}`]).catch(() => '')
+    if (pushed === '' || pushed === head) return head
+    return git(record.workspace, ['merge-base', '--is-ancestor', pushed, head]).then(() => pushed, () => head)
+  }
+
+  /** What a wiki round may carry: the bundle, its published pages, AGENTS.md. */
+  const roundPaths = (record: MaintainRecord): string[] => [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, 'AGENTS.md']
+
+  /**
+   * A finished round whose folder holds edits made after its pull request
+   * (a session kept working after the merge): the commit they start from.
+   */
+  const leftoverOf = async (data: TeamFile, record: MaintainRecord): Promise<string | undefined> => {
+    if (record.closed === undefined || record.discarded === true) return undefined
+    // A new wiki whose pull request closed unmerged is not on the base branch to build on.
+    if (record.isNew === true && record.closed !== 'merged') return undefined
+    if (lastIn(data, record.workspace)?.id !== record.id || !(await exists(join(record.workspace, '.git')))) return undefined
+    const from = await leftoverBase(record)
+    if (from === undefined) return undefined
+    const paths = roundPaths(record)
+    const committed = await git(record.workspace, ['diff', '--name-only', from, 'HEAD', '--', ...paths]).catch(() => '')
+    const pending = await git(record.workspace, ['status', '--porcelain', '--untracked-files=all', '--', ...paths]).catch(() => '')
+    return committed === '' && pending === '' ? undefined : from
+  }
+
   /**
    * Start a maintenance round for a project wiki on a new branch from the base
    * branch, in its one folder: cloned the first time, reset to the latest base
-   * afterwards (anything left uncommitted is stashed, never thrown away).
+   * afterwards. Edits left in the folder since the last round's pull request
+   * (uncommitted, or committed after its push) come along onto the new branch;
+   * if they clash with the base they are stashed, never thrown away.
    */
-  const newWorkspace = async (data: TeamFile, folder: string, name: string, isNew: boolean): Promise<MaintainRecord> => {
+  const newWorkspace = async (data: TeamFile, folder: string, name: string, isNew: boolean, out?: { carried?: boolean, stashed?: boolean }): Promise<MaintainRecord> => {
     const team = needTeam(data)
     const token = tokenFor(team.provider)
     const base = baseOf(data)
@@ -1472,12 +1510,28 @@ export function openTeam(options: TeamOptions): Team {
       if (sameRemote(url, team.url)) {
         try {
           await git(target, ['fetch', '--quiet', '--prune', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], token)
+          const was = await git(target, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')
+          // Commits made after the last round's push are new work: unwrap them into changes.
+          const previous = lastIn(data, canonical(target))
+          const head = await git(target, ['rev-parse', 'HEAD']).catch(() => undefined)
+          const from = previous === undefined ? head : await leftoverBase(previous)
+          if (head !== undefined && from !== undefined && from !== head) await git(target, ['reset', '--quiet', '--soft', from])
+          let stashed = false
           if (await git(target, ['status', '--porcelain']) !== '') {
-            const was = await git(target, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')
             await git(target, ['stash', 'push', '--quiet', '--include-untracked', '-m', `dsh-okf: left over on ${was}, ${new Date().toISOString()}`])
+            stashed = true
           }
           await git(target, ['switch', '--quiet', '--force', '-C', branch, `origin/${base}`])
           await git(target, ['clean', '-fdq'])
+          if (stashed) {
+            // Bring them onto the new branch; on a clash with the base they stay stashed.
+            const popped = await git(target, ['stash', 'pop', '--quiet']).then(() => true, () => false)
+            if (!popped) {
+              await git(target, ['reset', '--quiet', '--hard'])
+              await git(target, ['clean', '-fdq'])
+            }
+            if (out !== undefined) Object.assign(out, popped ? { carried: true } : { stashed: true })
+          }
           reused = true
         } catch (error) {
           throw new LibraryError('reset-failed', `Could not bring ${target} up to ${base}: ${(error as Error).message}`)
@@ -1800,10 +1854,18 @@ export function openTeam(options: TeamOptions): Team {
       }
       return found
     })
-    if (record.closed !== undefined) return { record, files: [], uncommitted: 0 }
     const data = await load()
-    const base = `origin/${baseOf(data)}`
-    const mergeBase = await git(record.workspace, ['merge-base', 'HEAD', base])
+    // A finished round: only what its session edited since the pull request, which Open pull request carries to a new round.
+    let mergeBase: string
+    let leftover = false
+    if (record.closed !== undefined) {
+      const from = await leftoverOf(data, record)
+      if (from === undefined) return { record, files: [], uncommitted: 0 }
+      mergeBase = from
+      leftover = true
+    } else {
+      mergeBase = await git(record.workspace, ['merge-base', 'HEAD', `origin/${baseOf(data)}`])
+    }
     const tracked = parseNameStatus(await git(record.workspace, ['diff', '--name-status', '--no-renames', '-z', mergeBase]))
     const untracked = (await git(record.workspace, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean)
     const files: ChangedPage[] = []
@@ -1815,8 +1877,8 @@ export function openTeam(options: TeamOptions): Team {
       files.push({ path: change.path, status: change.status, ...review === undefined ? {} : { review } })
     }
     const uncommitted = parseStatus(await git(record.workspace, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])).length
-    const suggested = await suggestFor(record, files, mergeBase)
-    return { record, files: files.sort((a, b) => a.path.localeCompare(b.path)), uncommitted, suggested }
+    const suggested = await suggestFor(leftover ? { ...record, isNew: false } : record, files, mergeBase)
+    return { record, files: files.sort((a, b) => a.path.localeCompare(b.path)), uncommitted, suggested, ...leftover ? { leftover: true } : {} }
   }
 
   /** The dialog's prefilled title and summary: pages by title and description, captures, published pages. */
@@ -1842,11 +1904,47 @@ export function openTeam(options: TeamOptions): Team {
     return suggestPr(record.wikiName, own, { ...record.isNew === true ? { isNew: true } : {}, published })
   }
 
+  /**
+   * A finished round's session kept editing: start the next round in the same
+   * folder, carrying those edits onto a new branch from the latest base, and
+   * point the session's library entry at it.
+   */
+  const rollOver = async (data: TeamFile, finished: MaintainRecord): Promise<{ record: MaintainRecord, note: string }> => {
+    const was = finished.pr === undefined ? 'This round' : `Pull request #${String(finished.pr.number)}`
+    const how = finished.closed === 'merged' ? 'merged' : 'closed'
+    // Maintain already started the next round in this folder: that is where the edits are.
+    const open = data.maintains.find(item => item.closed === undefined && item.wiki === finished.wiki && item.workspace === finished.workspace)
+    if (open !== undefined) {
+      await options.library.put(entryFor(open))
+      return { record: open, note: `${was} already ${how}; this goes to the round on ${open.branch}.` }
+    }
+    if (await leftoverOf(data, finished) === undefined) {
+      throw new LibraryError('closed', `${was} already ${how} and nothing in ${finished.wiki} changed since. Edit pages first, or press Maintain to start the next round in the same folder.`, 409)
+    }
+    const out: { carried?: boolean, stashed?: boolean } = {}
+    const record = await newWorkspace(data, finished.wiki, finished.wikiName, false, out)
+    await save(data)
+    await ensureToolchain(record.workspace)
+    await options.library.put(entryFor(record))
+    pullsCache = undefined
+    if (out.stashed === true) {
+      throw new LibraryError('conflict', `${was} already ${how}. A new round started on ${record.branch} from the latest ${baseOf(data)}, but the edits made since clash with it, so they are kept in git stash in ${record.workspace}. Ask the session to run \`git stash pop\`, resolve the conflicts, then press Open pull request again.`, 409)
+    }
+    return { record, note: `${was} already ${how}, so the edits made since went onto a new branch, ${record.branch}, from the latest ${baseOf(data)}, in a new pull request.` }
+  }
+
   const openPr = (id: string, request: { title?: string, summary?: string }): Promise<OpenPrAnswer> => serial(async () => {
     const data = await load()
     const team = needTeam(data)
-    const record = findRecord(data, id)
-    if (record.closed !== undefined) throw new LibraryError('closed', 'This round\'s pull request already merged or closed. Press Maintain to start the next round in the same folder.', 409)
+    let record = findRecord(data, id)
+    const notes: string[] = []
+    let round: string | undefined
+    if (record.closed !== undefined) {
+      const next = await rollOver(data, record)
+      record = next.record
+      round = record.id
+      notes.push(next.note)
+    }
     const repo = record.workspace
     const token = tokenFor(team.provider)
     const base = baseOf(data)
@@ -1859,7 +1957,6 @@ export function openTeam(options: TeamOptions): Team {
     const agentsChanged = refreshed.migrated || parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--', 'AGENTS.md']).catch(() => '')).length > 0 && toolingChanged.some(path => LEGACY_TOOLING.includes(path))
     const scope = [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, ...record.isNew === true || agentsChanged ? ['AGENTS.md'] : [], ...toolingChanged]
     const inScope = (path: string): boolean => scope.some(item => path === item || path.startsWith(`${item}/`))
-    const notes: string[] = []
     if (toolingChanged.length > 0) {
       notes.push(`This pull request also brings the hub's tooling up to the plugin's (${toolingChanged.length > 6 ? `${toolingChanged.slice(0, 6).join(', ')} and ${String(toolingChanged.length - 6)} more` : toolingChanged.join(', ')}). It needs a person once.`)
       if (toolingChanged.some(path => path.startsWith('.github/wiki/workflows/'))) notes.push('The workflows under .github/wiki/workflows/ changed: copy them to .github/workflows/ again after merging, so CI runs the new toolchain.')
@@ -1992,10 +2089,11 @@ export function openTeam(options: TeamOptions): Team {
         })
       }
       Object.assign(record, { pr: { number: opened.number, url: opened.url } })
-      await save(data)
     }
+    Object.assign(record, { pushed: commit })
+    await save(data)
     pullsCache = undefined
-    return { branch: record.branch, commit, files: files.map(file => file.path), eligible, reasons, pushed: true, ...pr === undefined ? {} : { pr }, stamped, notes }
+    return { branch: record.branch, commit, files: files.map(file => file.path), eligible, reasons, pushed: true, ...pr === undefined ? {} : { pr }, stamped, notes, ...round === undefined ? {} : { round } }
   })
 
   const attach = async (folder: string): Promise<LibraryEntry> => {
