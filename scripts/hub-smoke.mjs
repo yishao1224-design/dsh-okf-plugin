@@ -757,8 +757,15 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     check(done.record.closed === 'merged' && done.files.length === 0, `a round merged on GitHub has nothing left to open: ${JSON.stringify({ closed: done.record.closed, files: done.files.map(file => file.path) })}`)
     const after = must(await api('/api/okf/team'), 'status after a merge seen by changes')
     check(!after.maintains.some(record => record.id === again.record.id) && after.finished?.some(record => record.id === again.record.id) === true, 'the round moves to finished')
+    // An edit outside what a pull request carries (AGENTS.md) is not work left for a new one: the round shows as merged.
+    const agentsPath = join(again.workspace, 'AGENTS.md')
+    const agentsBefore = readFileSync(agentsPath, 'utf8')
+    writeFileSync(agentsPath, `${agentsBefore}\nA note the session added.\n`)
+    const outside = must(await api('/api/okf/team/changes', { query: { id: again.record.id } }), 'changes with only AGENTS.md edited after the merge')
+    check(outside.leftover === undefined && outside.files.length === 0, `an AGENTS.md edit keeps the merged round finished: ${JSON.stringify({ leftover: outside.leftover, files: outside.files.map(file => file.path) })}`)
     const refused = await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } })
     check(refused.status === 409, `a finished round cannot open another pull request: ${JSON.stringify(refused.body)}`)
+    writeFileSync(agentsPath, agentsBefore)
 
     // The session keeps editing after the merge, one edit committed and one not: Open pull request on the
     // finished round carries both onto a new branch from the latest main, in a new pull request.

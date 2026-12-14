@@ -1507,8 +1507,13 @@ export function openTeam(options: TeamOptions): Team {
     return git(record.workspace, ['merge-base', '--is-ancestor', pushed, head]).then(() => pushed, () => head)
   }
 
-  /** What a wiki round may carry: the bundle, its published pages, AGENTS.md. */
-  const roundPaths = (record: MaintainRecord): string[] => [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, 'AGENTS.md']
+  /**
+   * What the next round's pull request would carry: the bundle and its
+   * published pages. Not AGENTS.md: a maintenance round leaves it out of its
+   * pull request (only a new wiki's adds its registry row), so an edit there
+   * would never go anywhere and the finished round would offer it forever.
+   */
+  const roundPaths = (record: MaintainRecord): string[] => [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`]
 
   /**
    * A finished round whose folder holds edits made after its pull request
