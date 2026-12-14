@@ -483,9 +483,12 @@ export function openTeam(options: TeamOptions): Team {
     return next
   }
 
+  /** The connected hub's token, as of the last load: git in the hub's clones uses it. */
+  let hubToken: string | undefined
   const load = async (): Promise<TeamFile> => {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<TeamFile>
+      hubToken = parsed.team === undefined ? undefined : tokenFor(parsed.team.provider)
       if (parsed.v === 1) return { ...parsed, v: 1, maintains: Array.isArray(parsed.maintains) ? parsed.maintains : [] }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
@@ -561,7 +564,24 @@ export function openTeam(options: TeamOptions): Team {
     }
   }
 
-  const git = (cwd: string, args: string[], token?: string): Promise<string> => run(options.git, args, { cwd, timeoutMs: options.timeoutMs, ...token === undefined ? {} : { token } })
+  /**
+   * Whether a folder is one of the hub's own clones (main/ or a maintenance
+   * workspace), not a project's code checkout in `.code/`.
+   */
+  const hubClone = (cwd: string): boolean => {
+    const at = canonical(cwd)
+    return at === canonical(mainDir) || dirname(at) === canonical(workDir)
+  }
+
+  /**
+   * Run git. The hub's clones are partial (`--filter=blob:none`): checkout,
+   * switch, stash and merge fetch missing file contents on demand, so git in
+   * them always carries the hub's token, even where a call names none.
+   */
+  const git = (cwd: string, args: string[], token?: string): Promise<string> => {
+    const use = token ?? (hubToken !== undefined && hubClone(cwd) ? hubToken : undefined)
+    return run(options.git, args, { cwd, timeoutMs: options.timeoutMs, ...use === undefined ? {} : { token: use } })
+  }
 
   const needTeam = (data: TeamFile): TeamConfig => {
     if (data.team === undefined) throw new LibraryError('no-team', 'Connect the team wiki repository first.', 409)
@@ -787,6 +807,7 @@ export function openTeam(options: TeamOptions): Team {
     // A GitHub Enterprise host is GitHub too: its pull requests and token are GitHub's.
     const provider: GitProvider = parseGitHubRemote(request.url, options.githubHost) !== undefined ? 'github' : remote.provider
     const token = tokenFor(provider)
+    hubToken = token
     await mkdir(options.dir, { recursive: true })
     const temp = join(options.dir, `main.${randomBytes(3).toString('hex')}.tmp`)
     const clone = (branch: string | undefined): Promise<string> => git(options.dir, ['clone', '--quiet', '--filter=blob:none', ...branch === undefined ? [] : ['--branch', branch], '--', request.url.trim(), temp], token)
@@ -1515,19 +1536,44 @@ export function openTeam(options: TeamOptions): Team {
           const previous = lastIn(data, canonical(target))
           const head = await git(target, ['rev-parse', 'HEAD']).catch(() => undefined)
           const from = previous === undefined ? head : await leftoverBase(previous)
-          if (head !== undefined && from !== undefined && from !== head) await git(target, ['reset', '--quiet', '--soft', from])
+          const unwrap = head !== undefined && from !== undefined && from !== head
           let stashed = false
-          if (await git(target, ['status', '--porcelain']) !== '') {
-            await git(target, ['stash', 'push', '--quiet', '--include-untracked', '-m', `dsh-okf: left over on ${was}, ${new Date().toISOString()}`])
-            stashed = true
+          try {
+            if (unwrap) await git(target, ['reset', '--quiet', '--soft', from], token)
+            if (await git(target, ['status', '--porcelain']) !== '') {
+              await git(target, ['stash', 'push', '--quiet', '--include-untracked', '-m', `dsh-okf: left over on ${was}, ${new Date().toISOString()}`], token)
+              stashed = true
+            }
+            await git(target, ['switch', '--quiet', '--force', '-C', branch, `origin/${base}`], token)
+            await git(target, ['clean', '-fdq'])
+          } catch (error) {
+            // Never leave the session's edits behind in a stash: put the folder back as it was.
+            const restored = await (async () => {
+              // No checkout or switch (they may fail the same way): point HEAD back, then reset in place.
+              const at = from ?? head
+              if (at !== undefined) {
+                if (was === 'HEAD') await git(target, ['update-ref', '--no-deref', 'HEAD', at])
+                else {
+                  await git(target, ['update-ref', `refs/heads/${was}`, at])
+                  await git(target, ['symbolic-ref', 'HEAD', `refs/heads/${was}`])
+                }
+                await git(target, ['reset', '--quiet', '--hard', at], token)
+              }
+              await git(target, ['clean', '-fdq'])
+              if (stashed) await git(target, ['stash', 'pop', '--quiet'], token)
+              if (unwrap) await git(target, ['reset', '--quiet', '--soft', head], token)
+            })().then(() => true, (failure: unknown) => {
+              console.warn(`[okf] could not restore ${target}:`, failure)
+              return false
+            })
+            const where = restored ? 'Your edits are still in the folder, as they were.' : stashed ? `Your edits are kept in git stash in ${target} (\`git stash list\`); \`git stash pop\` brings them back.` : ''
+            throw new Error(`${(error as Error).message.trim()} ${where}`.trim())
           }
-          await git(target, ['switch', '--quiet', '--force', '-C', branch, `origin/${base}`])
-          await git(target, ['clean', '-fdq'])
           if (stashed) {
             // Bring them onto the new branch; on a clash with the base they stay stashed.
-            const popped = await git(target, ['stash', 'pop', '--quiet']).then(() => true, () => false)
+            const popped = await git(target, ['stash', 'pop', '--quiet'], token).then(() => true, () => false)
             if (!popped) {
-              await git(target, ['reset', '--quiet', '--hard'])
+              await git(target, ['reset', '--quiet', '--hard'], token)
               await git(target, ['clean', '-fdq'])
             }
             if (out !== undefined) Object.assign(out, popped ? { carried: true } : { stashed: true })
