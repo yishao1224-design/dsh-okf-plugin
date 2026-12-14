@@ -37,7 +37,7 @@
  * `DSH_OKF_AZURE_TOKEN`, `DSH_OKF_GIT_TOKEN`) and travel as a git
  * `http.extraHeader` through `GIT_CONFIG_*`, never argv, URL or config.
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { judge } from './eligibility.ts'
@@ -120,6 +120,8 @@ export interface TeamOptions {
   readonly agentActor: string
   /** Offer Discard local round (config `team.allowDelete`). Default false. */
   readonly allowDiscard?: boolean
+  /** The model tools are registered, so the dialog can ask the session's agent for the summary. */
+  readonly agentDraft?: boolean
   /** `Name <email>` used when the repository has no committer identity. */
   readonly commitAuthor: string
   readonly timeoutMs: number
@@ -160,6 +162,13 @@ export interface Team {
   maintain(folder: string): Promise<MaintainAnswer>
   changes(id: string): Promise<ChangesAnswer>
   openPr(id: string, request: { title?: string, summary?: string }): Promise<OpenPrAnswer>
+  /**
+   * Keep the pull request title and summary the session's agent wrote for a
+   * project wiki's round: the open one, else the finished one whose folder
+   * holds later edits. The dialog prefills it; Open pull request falls back to
+   * it when nothing is typed.
+   */
+  draftPr(folder: string, request: { title: string, summary: string }): Promise<DraftAnswer>
   /** Fill an empty repository with the hub skeleton and push it as the base branch's first commit. */
   setupHub(): Promise<TeamStatus>
   /** kb-publish: render the bundle into published/Projects/ and open its pull request. */
@@ -184,6 +193,17 @@ export interface Team {
   discard(folder: string, force: boolean): Promise<DiscardAnswer>
   /** Delete all local Team Wiki state (testing; needs team.allowDelete); the hub is untouched unless closePulls. */
   reset(request: { force: boolean, closePulls: boolean }): Promise<ResetAnswer>
+}
+
+/** What keeping an agent-written pull request summary did. */
+export interface DraftAnswer {
+  readonly id: string
+  readonly folder: string
+  readonly at: string
+  /** Changed files of the wiki the summary describes. */
+  readonly files: number
+  /** The round's pull request, when it has one: the summary goes to it on the next Open pull request. */
+  readonly pr?: { readonly number: number, readonly url: string }
 }
 
 /** A project as the registry (or a folder scan) names it. */
@@ -738,6 +758,7 @@ export function openTeam(options: TeamOptions): Team {
       finished: data.maintains.filter(record => record.closed !== undefined),
       hasToken: data.team === undefined ? false : tokenFor(data.team.provider) !== undefined,
       ...options.allowDiscard === true ? { allowDiscard: true } : {},
+      ...options.agentDraft === true ? { agentDraft: true } : {},
     }
   }
 
@@ -1826,6 +1847,30 @@ export function openTeam(options: TeamOptions): Team {
     }
   }
 
+  /**
+   * A hash of a round's page changes since `mergeBase`: the wiki folder's diff
+   * and untracked files, without index.md and log.md, which Open pull request
+   * regenerates. An agent-written summary describes the changes it was written for.
+   */
+  const pagesFingerprint = async (record: MaintainRecord, mergeBase: string): Promise<string> => {
+    const spec = ['--', record.wiki, ':(exclude,glob)**/index.md', ':(exclude,glob)**/log.md']
+    const hash = createHash('sha256')
+    hash.update(await git(record.workspace, ['diff', '--no-renames', '--no-ext-diff', '--no-color', mergeBase, ...spec]))
+    const untracked = (await git(record.workspace, ['ls-files', '--others', '--exclude-standard', '-z', ...spec])).split('\0').filter(Boolean).sort()
+    for (const path of untracked) {
+      hash.update(`\0${path}\0`)
+      hash.update(await readFile(join(record.workspace, path)).catch(() => Buffer.alloc(0)))
+    }
+    return hash.digest('hex')
+  }
+
+  /** The record's agent-written summary, if it still describes the changes since `mergeBase`. */
+  const freshDraft = async (record: MaintainRecord, mergeBase: string | undefined): Promise<MaintainRecord['draft']> => {
+    if (record.draft === undefined || mergeBase === undefined) return undefined
+    const now = await pagesFingerprint(record, mergeBase).catch(() => undefined)
+    return now === record.draft.fingerprint ? record.draft : undefined
+  }
+
   const findRecord = (data: TeamFile, id: string): MaintainRecord => {
     const record = data.maintains.find(candidate => candidate.id === id)
     if (record === undefined) throw new LibraryError('unknown-workspace', `No maintenance workspace "${id}".`, 404)
@@ -1878,7 +1923,11 @@ export function openTeam(options: TeamOptions): Team {
     }
     const uncommitted = parseStatus(await git(record.workspace, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])).length
     const suggested = await suggestFor(leftover ? { ...record, isNew: false } : record, files, mergeBase)
-    return { record, files: files.sort((a, b) => a.path.localeCompare(b.path)), uncommitted, suggested, ...leftover ? { leftover: true } : {} }
+    const draft = record.draft
+    const drafted = draft === undefined
+      ? undefined
+      : { title: draft.title, summary: draft.summary, at: draft.at, ...await freshDraft(record, mergeBase) === undefined ? { stale: true as const } : {} }
+    return { record, files: files.sort((a, b) => a.path.localeCompare(b.path)), uncommitted, suggested, ...drafted === undefined ? {} : { drafted }, ...leftover ? { leftover: true } : {} }
   }
 
   /** The dialog's prefilled title and summary: pages by title and description, captures, published pages. */
@@ -1940,10 +1989,13 @@ export function openTeam(options: TeamOptions): Team {
     const notes: string[] = []
     let round: string | undefined
     if (record.closed !== undefined) {
+      // The agent's summary of the later edits moves with them to the new round.
+      const carried = record.draft
       const next = await rollOver(data, record)
       record = next.record
       round = record.id
       notes.push(next.note)
+      if (carried !== undefined && record.draft === undefined) Object.assign(record, { draft: carried })
     }
     const repo = record.workspace
     const token = tokenFor(team.provider)
@@ -1967,6 +2019,8 @@ export function openTeam(options: TeamOptions): Team {
 
     await git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], token).catch(() => { notes.push(`Could not fetch origin/${base}; compared against the local copy.`) })
     const mergeBase = await git(repo, ['merge-base', 'HEAD', `origin/${base}`]).catch(() => undefined)
+    // The agent's summary, while it still describes the pages (checked before the toolchain touches them).
+    const draft = await freshDraft(record, mergeBase)
 
     // 0 · A reviewed page edited without resetting its stamp becomes an unreviewed draft.
     const stamped: string[] = []
@@ -2032,7 +2086,11 @@ export function openTeam(options: TeamOptions): Team {
       if (tracked !== '' || await exists(join(repo, ...item.split('/')))) present.push(item)
     }
     await git(repo, ['add', '-A', '--', ...present])
-    // Nothing typed in the dialog: describe the branch's changes from the pages themselves.
+    // Nothing typed in the dialog: the agent's summary, else one built from the pages themselves.
+    if (draft !== undefined) {
+      if (summary === '') summary = draft.summary
+      if (title === '' && record.pr === undefined) title = draft.title
+    }
     if (summary === '' || (title === '' && record.pr === undefined)) {
       const listing = mergeBase === undefined ? [] : parseNameStatus(await git(repo, ['diff', '--cached', '--name-status', '--no-renames', '-z', mergeBase]))
       const suggested = await suggestFor(record, listing, mergeBase)
@@ -2091,9 +2149,48 @@ export function openTeam(options: TeamOptions): Team {
       Object.assign(record, { pr: { number: opened.number, url: opened.url } })
     }
     Object.assign(record, { pushed: commit })
+    // The toolchain and the review stamps touched the pages: the summary still describes them.
+    if (draft !== undefined && mergeBase !== undefined) {
+      const fingerprint = await pagesFingerprint(record, mergeBase).catch(() => undefined)
+      if (fingerprint !== undefined) Object.assign(record, { draft: { ...draft, fingerprint } })
+    }
     await save(data)
     pullsCache = undefined
     return { branch: record.branch, commit, files: files.map(file => file.path), eligible, reasons, pushed: true, ...pr === undefined ? {} : { pr }, stamped, notes, ...round === undefined ? {} : { round } }
+  })
+
+  const draftPr = (folder: string, request: { title: string, summary: string }): Promise<DraftAnswer> => serial(async () => {
+    const title = request.title.trim().replace(/\s+/g, ' ').slice(0, 200)
+    const summary = request.summary.trim()
+    if (title === '' || summary === '') throw new LibraryError('bad-request', 'Give both a title and a summary.', 400)
+    const data = await load()
+    needTeam(data)
+    const ofWiki = data.maintains.filter(candidate => candidate.wiki === folder)
+    const open = ofWiki.find(candidate => candidate.closed === undefined)
+    let record: MaintainRecord | undefined
+    let mergeBase: string | undefined
+    if (open !== undefined) {
+      record = open
+      mergeBase = await git(open.workspace, ['merge-base', 'HEAD', `origin/${baseOf(data)}`]).catch(() => undefined)
+    } else {
+      // A finished round whose folder holds later edits: they go into the next pull request.
+      const last = ofWiki.at(-1)
+      const from = last === undefined ? undefined : await leftoverOf(data, last)
+      if (last !== undefined && from !== undefined) {
+        record = last
+        mergeBase = from
+      }
+    }
+    if (record === undefined || mergeBase === undefined) {
+      throw new LibraryError('no-round', `The ${folder} wiki has no changes waiting for a pull request, so there is nothing to summarize.`, 409)
+    }
+    const fingerprint = await pagesFingerprint(record, mergeBase)
+    const tracked = parseNameStatus(await git(record.workspace, ['diff', '--name-status', '--no-renames', '-z', mergeBase, '--', record.wiki]))
+    const untracked = (await git(record.workspace, ['ls-files', '--others', '--exclude-standard', '-z', '--', record.wiki])).split('\0').filter(Boolean)
+    const at = new Date().toISOString()
+    Object.assign(record, { draft: { title, summary, at, fingerprint } })
+    await save(data)
+    return { id: record.id, folder, at, files: tracked.length + untracked.length, ...record.pr === undefined || record.closed !== undefined ? {} : { pr: record.pr } }
   })
 
   const attach = async (folder: string): Promise<LibraryEntry> => {
@@ -2245,7 +2342,7 @@ export function openTeam(options: TeamOptions): Team {
     return undefined
   }
 
-  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, attach, publish, setupHub, initialize, sync, review, wikiAt, discard, reset: resetAll }
+  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, draftPr, attach, publish, setupHub, initialize, sync, review, wikiAt, discard, reset: resetAll }
 }
 
 /**

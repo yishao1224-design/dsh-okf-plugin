@@ -22,6 +22,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as React from 'react'
+import TestRenderer from 'react-test-renderer'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const fixture = resolve(process.env.WIKI_FIXTURE ?? join(root, 'scripts', 'fixtures', 'bundle'))
@@ -338,7 +340,7 @@ const callTool = async (name, args, cwd) => {
     return { error }
   }
 }
-check([...tools.keys()].join(',') === 'wiki_sync_from_code,wiki_open_pr', `tools: ${[...tools.keys()].join(',')}`)
+check([...tools.keys()].join(',') === 'wiki_sync_from_code,wiki_open_pr,wiki_pr_draft', `tools: ${[...tools.keys()].join(',')}`)
 let toolCall = await callTool('wiki_sync_from_code', { folder: 'nope' })
 check(toolCall.error?.message.includes('Project wikis: payments'), `an unknown wiki is refused with the choices: ${toolCall.error?.message}`)
 toolCall = await callTool('wiki_sync_from_code', {}, join(ws, 'payments'))
@@ -364,6 +366,118 @@ toolCall = await callTool('wiki_open_pr', {}, ws)
 check(toolCall.value?.status === 'opened' && toolCall.value.reused === true && pulls.length === pullsBefore, `tool: calling it again updates the same pull request: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
 toolCall = await callTool('wiki_open_pr', { folder: 'payments', extra: 'x' })
 check(toolCall.error?.message.includes('Unknown argument "extra"'), `tool: unknown arguments are refused: ${toolCall.error?.message}`)
+
+// ── The session's agent writes the pull request title and summary (wiki_pr_draft) ──
+{
+  const overview = join(ws, 'payments', 'concepts', 'overview.md')
+  const roundId = must(await api('/api/okf/team'), 'status for the draft').maintains.find(item => item.wiki === 'payments')?.id
+  toolCall = await callTool('wiki_pr_draft', { title: 'Only a title' }, ws)
+  check(toolCall.error?.message.includes('Give both'), `draft: a title alone is refused: ${toolCall.error?.message}`)
+  writeFileSync(overview, `${readFileSync(overview, 'utf8')}Refunds go back in the payment's currency.\n`)
+  const agentSummary = 'The overview now says refunds go back in the currency the payment was made in.'
+  toolCall = await callTool('wiki_pr_draft', { title: 'Payments: refunds keep the currency', summary: agentSummary }, ws)
+  check(toolCall.value?.status === 'saved' && toolCall.value.folder === 'payments' && toolCall.value.files >= 1 && typeof toolCall.value.pr === 'number' && toolCall.text.includes(`pull request #${String(toolCall.value.pr)}`), `draft: saved: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
+  let changed = must(await api('/api/okf/team/changes', { query: { id: roundId } }), 'changes with a draft')
+  check(changed.drafted?.title === 'Payments: refunds keep the currency' && changed.drafted.summary === agentSummary && changed.drafted.stale === undefined && changed.suggested !== undefined, `draft: the dialog gets it, fresh, beside the built one: ${JSON.stringify(changed.drafted)}`)
+  writeFileSync(overview, `${readFileSync(overview, 'utf8')}Partial refunds are allowed.\n`)
+  changed = must(await api('/api/okf/team/changes', { query: { id: roundId } }), 'changes after a later edit')
+  check(changed.drafted?.stale === true, `draft: a later page edit makes it out of date: ${JSON.stringify(changed.drafted)}`)
+  // An out-of-date summary is not used by Open pull request without text.
+  const staleOpen = await callTool('wiki_open_pr', {}, ws)
+  const stalePull = pulls.find(pull => pull.number === staleOpen.value?.number)
+  check(staleOpen.value?.status === 'opened' && !stalePull?.body.includes(agentSummary), `draft: an out-of-date one is not used: ${stalePull?.body.slice(0, 300)}`)
+  writeFileSync(overview, `${readFileSync(overview, 'utf8')}Refunds take up to five days.\n`)
+  const fresher = 'The overview now covers refund currency, partial refunds and how long a refund takes.'
+  toolCall = await callTool('wiki_pr_draft', { title: 'Payments: how refunds work', summary: fresher }, ws)
+  check(toolCall.value?.status === 'saved', 'draft: written again after the edits')
+  const opened = await callTool('wiki_open_pr', {}, ws)
+  const pull = pulls.find(item => item.number === opened.value?.number)
+  check(opened.value?.status === 'opened' && pull?.body.includes(fresher), `draft: Open pull request without text uses the agent's summary: ${pull?.body.slice(0, 300)}`)
+  changed = must(await api('/api/okf/team/changes', { query: { id: roundId } }), 'changes after the pull request')
+  check(changed.drafted?.summary === fresher && changed.drafted.stale === undefined, `draft: still current after the toolchain touched the pages: ${JSON.stringify(changed.drafted)}`)
+
+  // ── The dialog asks the session's agent, then fills in what it writes ──
+  const source = readFileSync(join(root, 'lib', 'client.js'), 'utf8')
+  let factory
+  globalThis.window = { __ModuleLoader__: { load: (registration) => { factory = registration.factory } }, setInterval, clearInterval, setTimeout, clearTimeout, addEventListener: () => {}, removeEventListener: () => {} }
+  new Function('window', source)(globalThis.window)
+  const table = { react: React, 'react/jsx-runtime': await import('react/jsx-runtime') }
+  const client = factory((specifier) => {
+    const value = table[specifier]
+    if (value === undefined) throw new Error(`module table cannot answer ${specifier}`)
+    return value
+  })
+  // Document-relative calls (the client's) go to the routes; the Host's own calls (the fake GitHub) go out as before.
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith('api/')) return realFetch(input, init)
+    const url = new URL(String(input), 'http://127.0.0.1:3080/')
+    const route = routes.get(url.pathname)
+    if (route === undefined) return new Response('not found', { status: 404 })
+    return route.fetch(new Request(url, { method: init?.method ?? 'GET', ...init?.body === undefined ? {} : { body: init.body, headers: init.headers } }))
+  }
+  const registered = []
+  let dictionaries
+  const slots = { inject: (_name, contribute) => contribute(), register: (options, component) => { registered.push({ options, component }); return () => {} } }
+  client.apply({
+    effect: (callback) => { callback(); return () => {} },
+    inject: () => {},
+    locale: { register: (_ns, dict) => { dictionaries = dict; return () => {} }, getLocale: () => ({ active: 'en' }), bind: () => (k) => k },
+    slots,
+  })
+  const t = (k, params = {}) => String(dictionaries.en[k] ?? k).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? ''))
+  const button = registered.find(item => item.options.name === 'conversation.session.header.utilities' && item.options.id === 'okf-team-pr')
+  const overlay = registered.find(item => item.options.name === 'shell.overlay' && item.options.id === 'okf-team-pr')
+  const store = button.options.inject('s-pay').store
+  const entryId = must(await api('/api/okf/library'), 'library for the dialog')
+  const payEntry = (Array.isArray(entryId) ? entryId : entryId.entries ?? []).find(item => item.team?.maintainId === roundId)
+  must(await api('/api/okf/session', { method: 'POST', body: { sessionId: 's-pay', bundleId: payEntry?.id } }), 'select the round in a session')
+  await store.refreshLibrary()
+  await store.loadSelection('s-pay')
+  await store.loadTeam()
+  const sent = []
+  let typed = ''
+  const inputActions = { setDraft: (text) => { sent.push(['draft', text]) }, submit: () => { sent.push(['submit']) } }
+  const useInput = (select) => select({ draft: typed })
+  const settle = async (ms = 50) => { await TestRenderer.act(async () => { await new Promise((done) => { setTimeout(done, ms) }) }) }
+  const view = () => React.createElement(React.Fragment, null,
+    React.createElement(button.component, { store, sessionId: 's-pay', t, inputActions, useInput }),
+    React.createElement(overlay.component, { store, t }))
+  let renderer
+  await TestRenderer.act(async () => { renderer = TestRenderer.create(view()) })
+  await settle()
+  check(store.agentAsker(roundId) !== undefined, 'the session registers its agent for the dialog')
+  TestRenderer.act(() => { store.openPrDialog(roundId) })
+  await settle(300)
+  const textOf = (node) => (node.children ?? []).map(child => (typeof child === 'string' ? child : textOf(child))).join('')
+  const all = () => textOf({ children: [renderer.toJSON()].flat().filter(Boolean) })
+  const summaryBox = () => renderer.root.find(node => node.type === 'textarea' && node.props.id === 'okf-pr-summary')
+  check(summaryBox().props.value === fresher && all().includes('Written by the agent at'), `dialog: prefilled with the agent's summary: ${summaryBox().props.value} | ${all().slice(0, 400)}`)
+  const buttonNamed = (label) => renderer.root.find(node => node.type === 'button' && textOf(node) === label)
+  // Unsent text in the session's message box is left alone.
+  typed = 'half a question'
+  TestRenderer.act(() => { renderer.update(view()) })
+  await TestRenderer.act(async () => { buttonNamed('Ask the agent again').props.onClick() })
+  check(sent.length === 0 && all().includes('has text you have not sent'), `dialog: a busy message box is not overwritten: ${JSON.stringify(sent)}`)
+  typed = ''
+  TestRenderer.act(() => { renderer.update(view()) })
+  await TestRenderer.act(async () => { buttonNamed('Ask the agent again').props.onClick() })
+  check(sent.length === 2 && sent[0][0] === 'draft' && sent[0][1].includes('wiki_pr_draft') && sent[0][1].includes('Payments') && sent[0][1].includes('payments/') && sent[1][0] === 'submit', `dialog: the prompt goes to the session's agent: ${JSON.stringify(sent)}`)
+  check(all().includes('Waiting for the agent'), 'dialog: it waits for the agent')
+  await new Promise((done) => { setTimeout(done, 20) })
+  const written = 'Refunds: the overview now explains currency, partial refunds and timing.'
+  toolCall = await callTool('wiki_pr_draft', { title: 'Payments: refunds explained', summary: written }, ws)
+  check(toolCall.value?.status === 'saved', 'dialog: the agent answers with the tool')
+  await settle(3600)
+  check(summaryBox().props.value === written && all().includes("Filled in the agent's title and summary") && !all().includes('Waiting for the agent'), `dialog: the agent's summary fills in: ${summaryBox().props.value}`)
+  await TestRenderer.act(async () => { buttonNamed('Use the built one instead').props.onClick() })
+  check(summaryBox().props.value === changed.suggested?.summary || summaryBox().props.value.startsWith('In the Payments wiki'), `dialog: back to the built summary: ${summaryBox().props.value.slice(0, 200)}`)
+  check(all().includes("Built from the changed pages' titles"), 'dialog: it says where the text came from')
+  TestRenderer.act(() => { renderer.unmount() })
+  check(store.agentAsker(roundId) === undefined, 'the session unregisters its agent when it goes away')
+  delete globalThis.window
+  globalThis.fetch = realFetch
+}
 
 // ── Mark reviewed: stamps the person behind the token and needs a person to merge ──
 answer: {
