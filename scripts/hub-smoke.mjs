@@ -152,10 +152,18 @@ const host = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
 const routes = new Map()
 const libraryDir = join(work, 'library')
 const tools = new Map()
+// A git that fails `switch` while a flag file exists: a round must never leave the folder's edits in a stash.
+const failSwitch = join(work, 'fail-switch')
+let gitPath
+if (process.platform !== 'win32') {
+  gitPath = join(work, 'git-wrap.sh')
+  // It also notes a switch or checkout in the hub's clones that runs without the token (a partial clone needs it to fetch files).
+  writeFileSync(gitPath, `#!/bin/sh\nif [ "$1" = switch ] && [ -f '${failSwitch}' ]; then echo 'fatal: simulated switch failure' >&2; exit 128; fi\ncase "$1" in switch|checkout) case "$PWD" in '${work}/library/team/main'|'${work}/library/team/work/'*) env | grep -q 'Authorization: Basic' || echo "$PWD $*" >> '${join(work, 'no-token.log')}';; esac;; esac\nexec git "$@"\n`, { mode: 0o755 })
+}
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: () => () => {} }, tools: { register: (tool) => { tools.set(tool.name, tool); return () => {} } } }) },
-}, { libraryDir, skills: false, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke', allowDelete: true } })
+}, { libraryDir, skills: false, ...gitPath === undefined ? {} : { gitPath }, team: { githubHost: 'github.acme.com', githubApi, python, agentActor: 'dsh/smoke', allowDelete: true } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)
@@ -646,6 +654,18 @@ check(status.finished?.some(record => record.id === first.record.id && record.cl
 
 // The next round reuses the project's one folder, reset to the merged main on a new branch.
 writeFileSync(join(first.workspace, 'payments', 'scratch.md'), 'left over\n')
+if (gitPath !== undefined) {
+  // Switching to the new branch fails (e.g. a partial clone cannot fetch a file): the edits stay in the folder, not in a stash.
+  writeFileSync(failSwitch, '')
+  const failed = await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'payments' } })
+  rmSync(failSwitch)
+  check(failed.status >= 400 && String(failed.body?.error?.message ?? JSON.stringify(failed.body)).includes('still in the folder'), `a failed switch says the edits stay: ${JSON.stringify(failed.body)}`)
+  check(readFileSync(join(first.workspace, 'payments', 'scratch.md'), 'utf8') === 'left over\n' && git(first.workspace, 'stash', 'list') === '' && git(first.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === first.record.branch, 'after a failed switch the folder is as it was, nothing stashed')
+}
+if (gitPath !== undefined) {
+  const noToken = existsSync(join(work, 'no-token.log')) ? readFileSync(join(work, 'no-token.log'), 'utf8').split('\n').filter(line => line !== '' && !line.includes('/.code/')) : []
+  check(noToken.length === 0, `git switch/checkout in the hub's clones carries the token: ${noToken.slice(0, 5).join(' | ')}`)
+}
 const round2 = must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'payments' } }), 'maintain after merge')
 check(round2.created === true && round2.workspace === first.workspace && round2.record.branch !== first.record.branch && round2.entry.id === first.entry.id, `one folder per project: ${round2.workspace} vs ${first.workspace}`)
 check(git(round2.workspace, 'rev-parse', 'HEAD') === git(emptyOrigin, 'rev-parse', 'main') && git(round2.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === round2.record.branch, 'reset to the latest main on the new branch')
