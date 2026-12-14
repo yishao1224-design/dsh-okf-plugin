@@ -1236,7 +1236,8 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
     })
   }
   const files = changes?.data?.files ?? []
-  const inside = record === undefined ? files : files.filter(file => file.path.startsWith(`${record.wiki}/`))
+  // What the pull request carries: the wiki's files, and AGENTS.md (which always waits for a person).
+  const inside = record === undefined ? files : files.filter(file => file.path.startsWith(`${record.wiki}/`) || file.path === 'AGENTS.md')
   return (
     <div style={st('backdrop')} role="presentation" onClick={(event) => { if (event.target === event.currentTarget) close() }}>
       <div style={st('twModal')} role="dialog" aria-label={t('team.openPr')}>
@@ -1266,8 +1267,9 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
           {inside.slice(0, 40).map(file => (
             <div key={file.path} style={{ ...st('row'), fontSize: 12 }}>
               <span style={sx('badge', file.status === 'deleted' ? 'badgeError' : file.status === 'added' ? 'badgeOk' : undefined)}>{file.status}</span>
-              <span style={st('twMono')}>{record === undefined ? file.path : file.path.slice(record.wiki.length + 1)}</span>
+              <span style={st('twMono')}>{record === undefined || !file.path.startsWith(`${record.wiki}/`) ? file.path : file.path.slice(record.wiki.length + 1)}</span>
               {file.review === 'reviewed' && <span style={sx('badge', 'badgeWarn')}>{t('team.reviewedEdited')}</span>}
+              {file.path === 'AGENTS.md' && <span style={sx('badge', 'badgeWarn')} title={t('team.agentsNeedsReviewHint')}>{t('team.agentsNeedsReview')}</span>}
             </div>
           ))}
           {files.length > inside.length && <div style={st('note')}>{t('team.outsideFiles', { count: files.length - inside.length })}</div>}

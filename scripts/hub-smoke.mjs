@@ -763,6 +763,9 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     // The session keeps editing after the merge, one edit committed and one not: Open pull request on the
     // finished round carries both onto a new branch from the latest main, in a new pull request.
     writeFileSync(join(again.workspace, 'glossary', 'concepts', 'after-merge.md'), '---\ntype: Concept\ntitle: After merge\ndescription: Written after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# After merge\n')
+    // AGENTS.md comes along too, and makes the pull request wait for a person.
+    const agentsPath = join(again.workspace, 'AGENTS.md')
+    writeFileSync(agentsPath, `${readFileSync(agentsPath, 'utf8')}\nA note the session added.\n`)
     git(again.workspace, 'add', '-A', '--', 'glossary')
     git(again.workspace, '-c', 'user.name=Session', '-c', 'user.email=session@example.com', 'commit', '-qm', 'the session commits after the merge')
     writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term, edited after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# Term\n\nMore.\n')
@@ -772,6 +775,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     const next = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr for edits after the merge')
     check(next.round !== undefined && next.round !== again.record.id && next.pr?.reused === false && next.pr.number !== refreshed.pr?.number && next.branch !== again.record.branch, `a new round and a new pull request: ${JSON.stringify({ round: next.round, pr: next.pr, branch: next.branch })}`)
     check(next.files.includes('glossary/concepts/after-merge.md') && next.files.includes('glossary/concepts/term.md') && next.notes.some(note => note.includes('already merged')), `it carries both edits, and says why: ${JSON.stringify({ files: next.files, notes: next.notes })}`)
+    check(leftPaths.includes('AGENTS.md') && next.files.includes('AGENTS.md') && next.eligible === false && next.reasons.some(reason => reason.includes('AGENTS.md')), `AGENTS.md goes in, and the pull request needs a person: ${JSON.stringify({ files: next.files, eligible: next.eligible, reasons: next.reasons })}`)
     check(git(again.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === next.branch && git(again.workspace, 'rev-parse', 'HEAD~1') === git(plainOrigin, 'rev-parse', 'main') && git(again.workspace, 'stash', 'list') === '', 'one commit on the new branch, on top of the merged main')
     const nextStatus = must(await api('/api/okf/team'), 'status after the next round')
     check(nextStatus.maintains.some(record => record.id === next.round && record.workspace === again.record.workspace) && nextStatus.finished?.some(record => record.id === again.record.id) === true, 'the new round is open in the same folder, the old one stays finished')
