@@ -20,6 +20,8 @@ import { webUrl } from '../shared/gitweb.ts'
 
 /** How often an open workspace pull request is checked for a merge. */
 const PR_POLL_MS = 3 * 60_000
+/** How often a finished round's session looks for edits made since its pull request. */
+const LEFTOVER_POLL_MS = 30_000
 
 type T = Translate<OkfKey>
 
@@ -1025,17 +1027,45 @@ export function MaintainButton({ store, sessionId, t, compact = false }: Maintai
       window.clearInterval(timer)
     }
   }, [store, waiting])
+  // The round is over, but the session may keep editing: look for edits made
+  // since its pull request now and then, so Open pull request comes back for them.
+  const finishedId = found?.record?.closed === undefined ? undefined : found.record.id
+  useEffect(() => {
+    if (finishedId === undefined) return
+    const check = (): void => { if (store.getSnapshot().team.changes[finishedId]?.status !== 'loading') void store.loadChanges(finishedId) }
+    check()
+    window.addEventListener('focus', check)
+    const timer = window.setInterval(check, LEFTOVER_POLL_MS)
+    return () => {
+      window.removeEventListener('focus', check)
+      window.clearInterval(timer)
+    }
+  }, [store, finishedId])
   if (found === undefined) return null
   const pr = found.record?.pr
-  // The round is over (its pull request merged or closed): nothing is left to open.
   const closed = found.record?.closed
   if (closed !== undefined) {
+    const leftover = finishedId !== undefined && state.team.changes[finishedId]?.data?.leftover === true
+    // Edits since the pull request merged or closed: they go into a new round and pull request.
+    if (leftover) {
+      return (
+        <Button
+          variant={compact ? undefined : 'primary'}
+          style={compact ? { minHeight: 26, borderColor: 'transparent' } : { minHeight: 26 }}
+          title={t('team.leftoverHint')}
+          onClick={() => { store.openPrDialog(found.entry.team?.maintainId) }}
+        >
+          {t('team.openPr')}
+        </Button>
+      )
+    }
+    // Nothing left to open; a click looks again.
     return (
       <Button
         variant={compact ? undefined : 'primary'}
         style={compact ? { minHeight: 26, borderColor: 'transparent' } : { minHeight: 26 }}
         title={t('team.roundDoneHint')}
-        disabled
+        onClick={() => { store.openPrDialog(found.entry.team?.maintainId) }}
       >
         {pr === undefined ? t('team.roundClosed') : t(closed === 'merged' ? 'team.prMerged' : 'team.prClosed', { number: pr.number })}
       </Button>
@@ -1074,34 +1104,42 @@ export function OpenPrDialog({ store, t }: OpenPrDialogProps): ReactNode {
  * @returns the dialog.
  */
 function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore, readonly state: OkfState, readonly maintainId: string, readonly t: T }): ReactNode {
-  const changes = state.team.changes[maintainId]
+  // A finished round's later edits move to a new round when sent: the dialog follows it.
+  const [active, setActive] = useState(maintainId)
+  const changes = state.team.changes[active]
   const data = state.team.status.data
-  const record = data?.maintains.find(candidate => candidate.id === maintainId) ?? data?.finished?.find(candidate => candidate.id === maintainId) ?? changes?.data?.record
-  // Its pull request merged or closed: the round is done, there is nothing to open.
-  const closed = record?.closed ?? changes?.data?.record.closed
+  const record = data?.maintains.find(candidate => candidate.id === active) ?? data?.finished?.find(candidate => candidate.id === active) ?? changes?.data?.record
+  const leftover = changes?.data?.leftover === true
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [result, setResult] = useState<OpenPrAnswer | undefined>(undefined)
   const [prefilled, setPrefilled] = useState(false)
-  useEffect(() => { void store.loadChanges(maintainId) }, [store, maintainId])
+  // Its pull request merged or closed and nothing was edited since: the round is done, there is nothing to open.
+  const finished = record?.closed ?? changes?.data?.record.closed
+  const closed = finished !== undefined && !leftover && result === undefined ? finished : undefined
+  useEffect(() => { void store.loadChanges(active) }, [store, active])
+  // A new pull request: no round yet, or the finished round's later edits.
+  const fresh = record?.pr === undefined || (leftover && record.closed !== undefined)
   // Prefill once from what changed; the user edits from there.
   const suggested = changes?.data?.suggested
   useEffect(() => {
     if (prefilled || suggested === undefined) return
     setPrefilled(true)
     setSummary(current => (current.trim() === '' ? suggested.summary : current))
-    if (record?.pr === undefined) setTitle(current => (current.trim() === '' ? suggested.title : current))
-  }, [prefilled, suggested, record?.pr])
+    if (record?.pr === undefined || leftover) setTitle(current => (current.trim() === '' ? suggested.title : current))
+  }, [prefilled, suggested, record?.pr, leftover])
   const close = (): void => { if (!busy) store.openPrDialog(undefined) }
   const submit = (): void => {
     setBusy(true)
     setError(undefined)
-    store.openPr(maintainId, { ...title.trim() === '' ? {} : { title: title.trim() }, ...summary.trim() === '' ? {} : { summary: summary.trim() } }).then((answer) => {
+    store.openPr(active, { ...title.trim() === '' ? {} : { title: title.trim() }, ...summary.trim() === '' ? {} : { summary: summary.trim() } }).then((answer) => {
       setBusy(false)
       setResult(answer)
-      void store.loadChanges(maintainId)
+      const next = answer.round ?? active
+      if (next !== active) setActive(next)
+      void store.loadChanges(next)
     }, (failure: unknown) => {
       setBusy(false)
       setError((failure as Error).message)
@@ -1114,7 +1152,7 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
       <div style={st('twModal')} role="dialog" aria-label={t('team.openPr')}>
         <div style={st('header')}>
           <BookIcon />
-          <h2 style={st('title')}>{record?.pr === undefined ? t('team.openPr') : t('team.updatePr', { number: record.pr.number })}</h2>
+          <h2 style={st('title')}>{fresh ? t('team.openPr') : t('team.updatePr', { number: record.pr.number })}</h2>
           <span style={st('twRepo')}>{record?.wikiName ?? ''}</span>
           <span style={st('twSpacer')} />
           <Button disabled={busy} ariaLabel={t('dialog.close')} onClick={close}>×</Button>
@@ -1129,7 +1167,8 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
             </div>
           )}
           {closed === undefined && <>
-          {record !== undefined && <div style={st('note')}>{t('team.prBranch', { branch: record.branch, folder: record.wiki })}</div>}
+          {leftover && record?.closed !== undefined && <div style={st('note')}>{t('team.leftoverNote', { pr: record.pr === undefined ? t('team.roundClosed') : t(record.closed === 'merged' ? 'team.prMerged' : 'team.prClosed', { number: record.pr.number }) })}</div>}
+          {record !== undefined && !(leftover && record.closed !== undefined) && <div style={st('note')}>{t('team.prBranch', { branch: record.branch, folder: record.wiki })}</div>}
           <div style={{ ...st('group'), marginTop: 8 }}>{t('team.changedFiles', { count: inside.length })}</div>
           {changes?.status === 'loading' && changes.data === undefined && <div style={st('muted')}>{t('preview.loading')}</div>}
           {changes?.status === 'failed' && <div style={st('error')}>{changes.error}</div>}
@@ -1143,7 +1182,7 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
           ))}
           {files.length > inside.length && <div style={st('note')}>{t('team.outsideFiles', { count: files.length - inside.length })}</div>}
           <label style={st('label')} htmlFor="okf-pr-title">{t('team.prTitle')}</label>
-          <input id="okf-pr-title" style={st('input')} value={title} placeholder={record?.pr === undefined ? t('team.prTitleDefault', { name: record?.wikiName ?? '' }) : t('team.prTitleKeep')} onChange={(event) => { setTitle(event.target.value) }} />
+          <input id="okf-pr-title" style={st('input')} value={title} placeholder={fresh ? t('team.prTitleDefault', { name: record?.wikiName ?? '' }) : t('team.prTitleKeep')} onChange={(event) => { setTitle(event.target.value) }} />
           <label style={st('label')} htmlFor="okf-pr-summary">{t('team.prSummary')}</label>
           <textarea id="okf-pr-summary" style={{ ...sx('input', 'twTextarea'), minHeight: 160 }} value={summary} onChange={(event) => { setSummary(event.target.value) }} />
           <p style={st('note')}>{t('team.prExplain')}</p>
@@ -1153,7 +1192,7 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
         </div>
         <div style={st('twModalFoot')}>
           <Button disabled={busy} onClick={close}>{result === undefined && closed === undefined ? t('add.cancel') : t('dialog.close')}</Button>
-          {closed === undefined && <Button variant="primary" disabled={busy} onClick={submit}>{busy ? t('team.prBusy') : record?.pr === undefined ? t('team.openPr') : t('team.updatePrShort')}</Button>}
+          {closed === undefined && <Button variant="primary" disabled={busy} onClick={submit}>{busy ? t('team.prBusy') : fresh ? t('team.openPr') : t('team.updatePrShort')}</Button>}
         </div>
       </div>
     </div>
