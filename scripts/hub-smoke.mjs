@@ -757,19 +757,15 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     check(done.record.closed === 'merged' && done.files.length === 0, `a round merged on GitHub has nothing left to open: ${JSON.stringify({ closed: done.record.closed, files: done.files.map(file => file.path) })}`)
     const after = must(await api('/api/okf/team'), 'status after a merge seen by changes')
     check(!after.maintains.some(record => record.id === again.record.id) && after.finished?.some(record => record.id === again.record.id) === true, 'the round moves to finished')
-    // An edit outside what a pull request carries (AGENTS.md) is not work left for a new one: the round shows as merged.
-    const agentsPath = join(again.workspace, 'AGENTS.md')
-    const agentsBefore = readFileSync(agentsPath, 'utf8')
-    writeFileSync(agentsPath, `${agentsBefore}\nA note the session added.\n`)
-    const outside = must(await api('/api/okf/team/changes', { query: { id: again.record.id } }), 'changes with only AGENTS.md edited after the merge')
-    check(outside.leftover === undefined && outside.files.length === 0, `an AGENTS.md edit keeps the merged round finished: ${JSON.stringify({ leftover: outside.leftover, files: outside.files.map(file => file.path) })}`)
     const refused = await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } })
     check(refused.status === 409, `a finished round cannot open another pull request: ${JSON.stringify(refused.body)}`)
-    writeFileSync(agentsPath, agentsBefore)
 
     // The session keeps editing after the merge, one edit committed and one not: Open pull request on the
     // finished round carries both onto a new branch from the latest main, in a new pull request.
     writeFileSync(join(again.workspace, 'glossary', 'concepts', 'after-merge.md'), '---\ntype: Concept\ntitle: After merge\ndescription: Written after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# After merge\n')
+    // AGENTS.md comes along too, and makes the pull request wait for a person.
+    const agentsPath = join(again.workspace, 'AGENTS.md')
+    writeFileSync(agentsPath, `${readFileSync(agentsPath, 'utf8')}\nA note the session added.\n`)
     git(again.workspace, 'add', '-A', '--', 'glossary')
     git(again.workspace, '-c', 'user.name=Session', '-c', 'user.email=session@example.com', 'commit', '-qm', 'the session commits after the merge')
     writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term, edited after the merge.\nstatus: draft\nupdated: 2026-12-14\n---\n\n# Term\n\nMore.\n')
@@ -779,6 +775,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
     const next = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr for edits after the merge')
     check(next.round !== undefined && next.round !== again.record.id && next.pr?.reused === false && next.pr.number !== refreshed.pr?.number && next.branch !== again.record.branch, `a new round and a new pull request: ${JSON.stringify({ round: next.round, pr: next.pr, branch: next.branch })}`)
     check(next.files.includes('glossary/concepts/after-merge.md') && next.files.includes('glossary/concepts/term.md') && next.notes.some(note => note.includes('already merged')), `it carries both edits, and says why: ${JSON.stringify({ files: next.files, notes: next.notes })}`)
+    check(leftPaths.includes('AGENTS.md') && next.files.includes('AGENTS.md') && next.eligible === false && next.reasons.some(reason => reason.includes('AGENTS.md')), `AGENTS.md goes in, and the pull request needs a person: ${JSON.stringify({ files: next.files, eligible: next.eligible, reasons: next.reasons })}`)
     check(git(again.workspace, 'rev-parse', '--abbrev-ref', 'HEAD') === next.branch && git(again.workspace, 'rev-parse', 'HEAD~1') === git(plainOrigin, 'rev-parse', 'main') && git(again.workspace, 'stash', 'list') === '', 'one commit on the new branch, on top of the merged main')
     const nextStatus = must(await api('/api/okf/team'), 'status after the next round')
     check(nextStatus.maintains.some(record => record.id === next.round && record.workspace === again.record.workspace) && nextStatus.finished?.some(record => record.id === again.record.id) === true, 'the new round is open in the same folder, the old one stays finished')

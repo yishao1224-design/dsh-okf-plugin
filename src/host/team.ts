@@ -1508,12 +1508,10 @@ export function openTeam(options: TeamOptions): Team {
   }
 
   /**
-   * What the next round's pull request would carry: the bundle and its
-   * published pages. Not AGENTS.md: a maintenance round leaves it out of its
-   * pull request (only a new wiki's adds its registry row), so an edit there
-   * would never go anywhere and the finished round would offer it forever.
+   * What the next round's pull request would carry: the bundle, its published
+   * pages and AGENTS.md (an AGENTS.md change always waits for a person).
    */
-  const roundPaths = (record: MaintainRecord): string[] => [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`]
+  const roundPaths = (record: MaintainRecord): string[] => [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, 'AGENTS.md']
 
   /**
    * A finished round whose folder holds edits made after its pull request
@@ -2052,13 +2050,13 @@ export function openTeam(options: TeamOptions): Team {
     const token = tokenFor(team.provider)
     const base = baseOf(data)
     const prefix = `${record.wiki}/`
-    // What a wiki pull request may carry: the bundle, the project's published pages, and (for a new project) its registry row.
+    // What a wiki pull request may carry: the bundle, the project's published pages, and AGENTS.md.
     // A hub without the current toolchain gets the plugin's copy in this pull request (a person merges it once).
-    const refreshed = await ensureToolchain(repo)
+    await ensureToolchain(repo)
     const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING]
     const toolingChanged = parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...toolingPaths]).catch(() => '')).map(change => change.path)
-    const agentsChanged = refreshed.migrated || parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--', 'AGENTS.md']).catch(() => '')).length > 0 && toolingChanged.some(path => LEGACY_TOOLING.includes(path))
-    const scope = [record.wiki, publishedDir(record.wikiName), `${publishedDir(record.wikiName)}.md`, ...record.isNew === true || agentsChanged ? ['AGENTS.md'] : [], ...toolingChanged]
+    // AGENTS.md (the registry and the hub's rules) comes along too; judge() then marks the pull request for a person.
+    const scope = [...roundPaths(record), ...toolingChanged]
     const inScope = (path: string): boolean => scope.some(item => path === item || path.startsWith(`${item}/`))
     if (toolingChanged.length > 0) {
       notes.push(`This pull request also brings the hub's tooling up to the plugin's (${toolingChanged.length > 6 ? `${toolingChanged.slice(0, 6).join(', ')} and ${String(toolingChanged.length - 6)} more` : toolingChanged.join(', ')}). It needs a person once.`)
