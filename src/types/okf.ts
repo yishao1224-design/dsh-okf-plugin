@@ -410,6 +410,18 @@ export interface MaintainRecord {
   readonly closed?: 'merged' | 'closed'
   /** Closed by Discard local round, not by its pull request. */
   readonly discarded?: boolean
+  /** The pull request title and summary the session's agent wrote (tool `wiki_pr_draft`). */
+  readonly draft?: PrDraft
+}
+
+/** A pull request title and summary the session's agent wrote for a round. */
+export interface PrDraft {
+  readonly title: string
+  readonly summary: string
+  /** When it was written (ISO). */
+  readonly at: string
+  /** The round's page changes it describes: a hash the dialog compares to tell whether pages changed since. */
+  readonly fingerprint: string
 }
 
 /** What the Team Wiki page shows. */
@@ -428,6 +440,8 @@ export interface TeamStatus {
   readonly hasToken: boolean
   /** Offer Discard local round (config `team.allowDelete`, for testing). */
   readonly allowDiscard?: boolean
+  /** The model tools are registered, so a session's agent can write the pull request summary (`wiki_pr_draft`). */
+  readonly agentDraft?: boolean
 }
 
 /** One project wiki in detail. */
@@ -489,6 +503,11 @@ export interface ChangesAnswer {
   readonly leftover?: boolean
   /** A title and summary built from the changed pages, for the dialog to prefill. */
   readonly suggested?: { readonly title: string, readonly summary: string }
+  /**
+   * The title and summary the session's agent wrote for this round, when it
+   * wrote one; `stale` when pages changed after it wrote it.
+   */
+  readonly drafted?: { readonly title: string, readonly summary: string, readonly at: string, readonly stale?: true }
 }
 
 /** The answer of Maintain and New project wiki: open this workspace with this entry. */

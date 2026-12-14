@@ -1,10 +1,14 @@
 /**
- * Model tools for unattended wiki upkeep: Sync from code and Open pull request,
- * the same two steps the Team Wiki page runs, so a DSH automation task (a
+ * Model tools for wiki upkeep: Sync from code and Open pull request, the same
+ * two steps the Team Wiki page runs, so a DSH automation task (a
  * Schedule reminder in a session in the project's maintenance workspace) can
  * keep a project wiki in step with its code:
  *
  *   wiki_sync_from_code  →  the agent edits the pages it names  →  wiki_open_pr
+ *
+ * and `wiki_pr_draft`, with which the session's agent writes the pull request
+ * title and summary from what it changed (the Open pull request dialog
+ * prefills it, and its Ask the agent button asks for it).
  *
  * Both call the Team service directly; nothing here duplicates its git or
  * pull request work. A quiet day costs one `git ls-remote`.
@@ -17,7 +21,7 @@ import type { TextBlock, ToolDefinition, ToolRunContext } from '../types/contrac
 import type { MaintainRecord } from '../types/okf.ts'
 
 /** The tool names, for the README and the smoke test. */
-export const TOOL_NAMES = { sync: 'wiki_sync_from_code', openPr: 'wiki_open_pr' } as const
+export const TOOL_NAMES = { sync: 'wiki_sync_from_code', openPr: 'wiki_open_pr', draft: 'wiki_pr_draft' } as const
 
 /** What `wiki_sync_from_code` answers. */
 export type SyncToolValue =
@@ -45,11 +49,20 @@ export type OpenPrToolValue =
   | { status: 'nothing-changed', folder: string }
   | { status: 'no-round', folder: string }
 
+/** What `wiki_pr_draft` answers. */
+export interface DraftToolValue {
+  readonly status: 'saved'
+  readonly folder: string
+  readonly files: number
+  readonly pr?: number
+}
+
 /** A JSON object schema with string properties. */
-function stringsSchema(properties: Record<string, string>): Record<string, unknown> {
+function stringsSchema(properties: Record<string, string>, required: readonly string[] = []): Record<string, unknown> {
   return {
     type: 'object',
     properties: Object.fromEntries(Object.entries(properties).map(([key, description]) => [key, { type: 'string', description }])),
+    ...required.length === 0 ? {} : { required: [...required] },
     additionalProperties: false,
   }
 }
@@ -178,8 +191,8 @@ export function wikiTools(team: Team): ToolDefinition[] {
     ].join(' '),
     parameters: stringsSchema({
       folder: 'Project wiki folder in the hub, e.g. "payments". Optional in its maintenance workspace.',
-      title: 'Pull request title. Default: one written from the changed pages.',
-      summary: 'One or two sentences on what changed and why, for the pull request description.',
+      title: 'Pull request title. Default: the one saved with wiki_pr_draft, else one written from the changed pages.',
+      summary: 'What changed and why, for the pull request description. Default: the one saved with wiki_pr_draft.',
     }),
     output: {
       schema: { type: 'object' },
@@ -225,5 +238,34 @@ export function wikiTools(team: Team): ToolDefinition[] {
     },
   }
 
-  return [sync, openPr]
+  const draft: ToolDefinition = {
+    name: TOOL_NAMES.draft,
+    description: [
+      'Team Wiki: write the pull request title and summary for a project wiki\'s pending changes. The Open pull request dialog prefills what you give here (the person can still edit it), and Open pull request uses it when nothing is typed.',
+      'Call it when you finish a set of wiki edits, before telling the user to press Open pull request, and whenever the user asks for the pull request summary.',
+      'First look at what actually changed (git status and git diff in the maintenance workspace, against the wiki branch\'s base), then describe the content changes: what each page now says that it did not, and why. Do not just list file names.',
+      'It does not commit, push or open anything. Call it again after further edits: a summary written before the pages changed is shown as out of date.',
+    ].join(' '),
+    parameters: stringsSchema({
+      folder: 'Project wiki folder in the hub, e.g. "payments". Optional in its maintenance workspace.',
+      title: 'Pull request title: one line, under 70 characters, saying what changed (e.g. "Payments: document refunds and multi-currency").',
+      summary: 'Pull request description in Markdown: a short lead sentence, then the changes in content grouped by page or topic, with the reason for each where known.',
+    }, ['title', 'summary']),
+    output: {
+      schema: { type: 'object' },
+      render: (_args, value) => {
+        const answer = value as DraftToolValue
+        return text(`Saved the pull request title and summary for the ${answer.folder} wiki (${String(answer.files)} changed files). ${answer.pr === undefined ? 'The Open pull request dialog prefills them.' : `They go to pull request #${String(answer.pr)} on the next Open pull request.`}`)
+      },
+    },
+    async execute(args, exec) {
+      const input = strings(args, ['folder', 'title', 'summary'])
+      if (input.title === undefined || input.summary === undefined) throw new Error('Give both "title" and "summary".')
+      const folder = await wikiOf(team, input.folder, exec)
+      const answer = await team.draftPr(folder, { title: input.title, summary: input.summary })
+      return plain<DraftToolValue>({ status: 'saved', folder, files: answer.files, ...answer.pr === undefined ? {} : { pr: answer.pr.number } })
+    },
+  }
+
+  return [sync, openPr, draft]
 }

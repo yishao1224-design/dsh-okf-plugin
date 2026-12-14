@@ -10,6 +10,8 @@
  * - `packages/core/agent/src/runtime-types.ts` — `Agent` (`id`, `session.header`).
  * - `packages/core/tools/src/index.ts` — `tools.register(ToolDefinition)` (read from 0.2.1-rc.2).
  * - `packages/client/ui-conversation/src/client/contract/slots.ts` — `conversation.session.header.utilities`.
+ * - `packages/client/ui-conversation/src/client/contract/input.ts` (0.2.3) — a session slot's `inputActions`
+ *   (`setDraft`, `submit`) and `useInput` standard props; `team.tsx` reads them as optional.
  * - `packages/client/ui-layout/src/client/index.ts` — `main` (keyed), `shell.overlay`, `layout.selectPanel`.
  * - `packages/client/ui-sidebar/src/client/contract/slots.ts` — `sidebar.panellist`.
  * - `packages/api/workspace-controller/src/client/service.ts` — `workspaces` (`create`, `list`, `rename`).

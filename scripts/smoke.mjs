@@ -110,7 +110,7 @@ check(routes.size === 29, `expected 29 routes, saw ${String(routes.size)}`)
 check([...routes.values()].every(route => route.path.startsWith('/api/okf/') && route.requestBody === 'buffered'), 'every route must sit under /api/okf with a buffered body')
 check(injected.join('|') === 'systemPrompt|tools', `optional services ${injected.join('|')}`)
 check(contexts.length === 1 && contexts[0].name === 'okf:session-bundle' && typeof contexts[0].text === 'function', 'one prompt context with a text callback')
-check(tools.map(t => t.name).join(',') === 'wiki_sync_from_code,wiki_open_pr' && tools.every(t => t.parameters.type === 'object' && t.parameters.additionalProperties === false && t.output.schema.type === 'object' && typeof t.output.render === 'function'), `the two Team Wiki tools, saw ${tools.map(t => t.name).join(',')}`)
+check(tools.map(t => t.name).join(',') === 'wiki_sync_from_code,wiki_open_pr,wiki_pr_draft' && tools.every(t => t.parameters.type === 'object' && t.parameters.additionalProperties === false && t.output.schema.type === 'object' && typeof t.output.render === 'function'), `the three Team Wiki tools, saw ${tools.map(t => t.name).join(',')}`)
 
 /**
  * Call a registered route.

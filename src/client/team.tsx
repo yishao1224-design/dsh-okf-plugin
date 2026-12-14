@@ -14,7 +14,7 @@ import type { LibraryEntry, MaintainRecord, OpenPrAnswer, ProjectWiki, PullView,
 import { BookIcon, Button, useOkf } from './components.tsx'
 import type { OkfInjected } from './components.tsx'
 import type { OkfKey } from './locales.ts'
-import type { OkfState, OkfStore, OpenOutcome } from './store.ts'
+import type { AgentAsker, OkfState, OkfStore, OpenOutcome } from './store.ts'
 import { st, sx } from './styles.ts'
 import { webUrl } from '../shared/gitweb.ts'
 
@@ -22,6 +22,9 @@ import { webUrl } from '../shared/gitweb.ts'
 const PR_POLL_MS = 3 * 60_000
 /** How often a finished round's session looks for edits made since its pull request. */
 const LEFTOVER_POLL_MS = 30_000
+/** While the dialog waits for the agent's summary: how often it looks, and for how long. */
+const DRAFT_POLL_MS = 3_000
+const DRAFT_WAIT_MS = 10 * 60_000
 
 type T = Translate<OkfKey>
 
@@ -987,18 +990,54 @@ function maintenanceOf(state: OkfState, sessionId: string): { entry: LibraryEntr
   return { entry, record }
 }
 
+/**
+ * The part of DSH's session input (the `inputActions` and `useInput` standard
+ * props of a session slot) the button uses. Absent on older Harness builds.
+ */
+export interface SessionInputProps {
+  readonly inputActions?: { readonly setDraft?: (text: string) => void, readonly submit?: () => void } | undefined
+  readonly useInput?: (<V>(select: (state: { readonly draft?: string }) => V) => V) | undefined
+}
+
 /** Props of {@link MaintainButton}. */
-export type MaintainButtonProps = OkfInjected & { readonly sessionId: string, readonly t: T, readonly compact?: boolean | undefined }
+export type MaintainButtonProps = OkfInjected & SessionInputProps & { readonly sessionId: string, readonly t: T, readonly compact?: boolean | undefined }
+
+/**
+ * Let the Open pull request dialog put a prompt to this session's agent, by
+ * typing it into the session's message box and sending it.
+ * @param store - the store.
+ * @param maintainId - the round the session works in.
+ * @param props - DSH's session input props.
+ */
+function useAgentAsker(store: OkfStore, maintainId: string | undefined, { inputActions, useInput }: SessionInputProps): void {
+  // The hook is a prop that stays the same for the slot's life, so calling it conditionally is stable.
+  const typed = useInput === undefined ? undefined : useInput(state => state.draft ?? '')
+  const typedRef = useRef(typed)
+  typedRef.current = typed
+  const setDraft = inputActions?.setDraft
+  const submit = inputActions?.submit
+  useEffect(() => {
+    if (maintainId === undefined || setDraft === undefined || submit === undefined) return undefined
+    const ask: AgentAsker = (prompt) => {
+      if ((typedRef.current ?? '').trim() !== '') return 'composer-busy'
+      setDraft(prompt)
+      submit()
+      return 'sent'
+    }
+    return store.registerAgentAsker(maintainId, ask)
+  }, [store, maintainId, setDraft, submit])
+}
 
 /**
  * In a maintenance session: Open pull request (or the pull request's number).
  * @param props - store, session id, translate seat.
  * @returns the button, or nothing outside a maintenance session.
  */
-export function MaintainButton({ store, sessionId, t, compact = false }: MaintainButtonProps): ReactNode {
+export function MaintainButton({ store, sessionId, t, compact = false, inputActions, useInput }: MaintainButtonProps): ReactNode {
   const state = useOkf(store)
   useEffect(() => { void store.loadSelection(sessionId) }, [store, sessionId])
   const found = maintenanceOf(state, sessionId)
+  useAgentAsker(store, found?.entry.team?.maintainId, { inputActions, useInput })
   useEffect(() => {
     if (found !== undefined && state.team.status.status === 'idle') void store.loadTeam()
   }, [store, found, state.team.status.status])
@@ -1122,14 +1161,65 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
   useEffect(() => { void store.loadChanges(active) }, [store, active])
   // A new pull request: no round yet, or the finished round's later edits.
   const fresh = record?.pr === undefined || (leftover && record.closed !== undefined)
-  // Prefill once from what changed; the user edits from there.
+  // Prefill once: the agent's title and summary when it wrote one, else one built from the changed pages. The user edits from there.
   const suggested = changes?.data?.suggested
+  const drafted = changes?.data?.drafted
+  const [source, setSource] = useState<'agent' | 'rules' | undefined>(undefined)
+  const takesTitle = record?.pr === undefined || leftover
   useEffect(() => {
-    if (prefilled || suggested === undefined) return
+    if (prefilled || changes?.data === undefined) return
+    const pick = drafted ?? suggested
+    if (pick === undefined) return
     setPrefilled(true)
-    setSummary(current => (current.trim() === '' ? suggested.summary : current))
-    if (record?.pr === undefined || leftover) setTitle(current => (current.trim() === '' ? suggested.title : current))
-  }, [prefilled, suggested, record?.pr, leftover])
+    setSource(drafted === undefined ? 'rules' : 'agent')
+    setSummary(current => (current.trim() === '' ? pick.summary : current))
+    if (takesTitle) setTitle(current => (current.trim() === '' ? pick.title : current))
+  }, [prefilled, changes?.data, drafted, suggested, takesTitle])
+  // Ask the agent: the prompt goes to the session's agent, and the dialog looks for its answer until it comes.
+  const asker = store.agentAsker(active)
+  const [asking, setAsking] = useState<string | undefined>(undefined)
+  const [askNote, setAskNote] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (asking === undefined) return undefined
+    const timer = window.setInterval(() => { void store.loadChanges(active) }, DRAFT_POLL_MS)
+    const giveUp = window.setTimeout(() => {
+      setAsking(undefined)
+      setAskNote(t('team.prAskTimeout'))
+    }, DRAFT_WAIT_MS)
+    return () => {
+      window.clearInterval(timer)
+      window.clearTimeout(giveUp)
+    }
+  }, [store, active, asking, t])
+  useEffect(() => {
+    if (asking === undefined || drafted === undefined || drafted.at < asking) return
+    setAsking(undefined)
+    setPrefilled(true)
+    setSource('agent')
+    setSummary(drafted.summary)
+    if (takesTitle) setTitle(drafted.title)
+    setAskNote(t('team.prAskFilled'))
+  }, [asking, drafted, takesTitle, t])
+  const ask = (): void => {
+    if (asker === undefined || record === undefined) return
+    const prompt = t('team.prAskPrompt', { name: record.wikiName, folder: record.wiki, base: data?.baseBranch ?? 'main' })
+    if (asker(prompt) === 'composer-busy') {
+      setAskNote(t('team.prAskBusy'))
+      return
+    }
+    setAsking(new Date().toISOString())
+    setAskNote(t('team.prAskSent'))
+  }
+  const useRules = (): void => {
+    if (suggested === undefined) return
+    setSource('rules')
+    setSummary(suggested.summary)
+    if (takesTitle) setTitle(suggested.title)
+  }
+  const time = (iso: string): string => {
+    const date = new Date(iso)
+    return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  }
   const close = (): void => { if (!busy) store.openPrDialog(undefined) }
   const submit = (): void => {
     setBusy(true)
@@ -1185,6 +1275,19 @@ function OpenPrBody({ store, state, maintainId, t }: { readonly store: OkfStore,
           <input id="okf-pr-title" style={st('input')} value={title} placeholder={fresh ? t('team.prTitleDefault', { name: record?.wikiName ?? '' }) : t('team.prTitleKeep')} onChange={(event) => { setTitle(event.target.value) }} />
           <label style={st('label')} htmlFor="okf-pr-summary">{t('team.prSummary')}</label>
           <textarea id="okf-pr-summary" style={{ ...sx('input', 'twTextarea'), minHeight: 160 }} value={summary} onChange={(event) => { setSummary(event.target.value) }} />
+          <div style={{ ...st('row'), flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+            {source === 'agent' && drafted !== undefined && <span style={sx('badge', drafted.stale === true ? 'badgeWarn' : 'badgeBrand')} data-okf="pr-source">{t(drafted.stale === true ? 'team.prFromAgentStale' : 'team.prFromAgent', { time: time(drafted.at) })}</span>}
+            {source === 'rules' && <span style={st('badge')} data-okf="pr-source">{t('team.prFromRules')}</span>}
+            {asker !== undefined && data?.agentDraft === true && (asking === undefined
+              ? <Button disabled={busy || inside.length === 0} title={t('team.prAskHint')} onClick={ask}>{drafted === undefined ? t('team.prAsk') : t('team.prAskAgain')}</Button>
+              : <>
+                  <span style={st('muted')}>{t('team.prAsking')}</span>
+                  <Button onClick={() => { setAsking(undefined); setAskNote(undefined) }}>{t('team.prAskCancel')}</Button>
+                </>)}
+            {source === 'agent' && suggested !== undefined && asking === undefined && <Button disabled={busy} onClick={useRules}>{t('team.prUseRules')}</Button>}
+          </div>
+          {asker === undefined && data?.agentDraft === true && drafted === undefined && <div style={st('note')}>{t('team.prAskNoSession')}</div>}
+          {askNote !== undefined && <div style={st('note')}>{askNote}</div>}
           <p style={st('note')}>{t('team.prExplain')}</p>
           {error !== undefined && <div style={st('error')}>{error}</div>}
           {result !== undefined && <PrResult result={result} t={t} />}

@@ -254,6 +254,13 @@ export interface OkfStore {
   loadChanges(maintainId: string): Promise<void>
   openPr(maintainId: string, request: { title?: string, summary?: string }): Promise<OpenPrAnswer>
   openPrDialog(maintainId: string | undefined): void
+  /**
+   * A maintenance session's way to put a prompt to its agent (type it into
+   * the session's message box and send it). Returns the disposer.
+   */
+  registerAgentAsker(maintainId: string, ask: AgentAsker): () => void
+  /** The asker of the session working in a round, if one is open. */
+  agentAsker(maintainId: string): AgentAsker | undefined
   /** Add the project wiki (base branch, read-only) to the library and preview it in the OKF dialog. */
   previewWiki(folder: string): Promise<void>
   setNotice(notice: TeamState['notice'] | undefined): void
@@ -289,6 +296,13 @@ export function wikiWorkspaceTitle(project: string): string {
 }
 
 /**
+ * Put a prompt to a session's agent: type it into the session's message box
+ * and send it. `composer-busy` when the box holds text the person has not
+ * sent (it is left alone).
+ */
+export type AgentAsker = (prompt: string) => 'sent' | 'composer-busy'
+
+/**
  * Create the store.
  * @param fetcher - the fetch to use; defaults to the page's global one.
  * @param navigation - DSH's Workspace services when reachable; read at call time, since they can arrive after the store.
@@ -307,6 +321,8 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
   const selectionInflight = new Map<string, Promise<void>>()
   /** Bumped by select(), so an older selection read cannot undo it. */
   const selectionVersion = new Map<string, number>()
+  /** Maintenance sessions' agents, by round: not state, nothing renders from it. */
+  const askers = new Map<string, AgentAsker>()
 
   const set = (next: Partial<OkfState>): void => {
     if (disposed) return
@@ -622,6 +638,13 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       const answer = await call<{ entry: LibraryEntry }>(fetcher, ROUTES.teamAttach, { method: 'POST', body: { folder } })
       await refreshLibrary()
       set({ dialog: { open: true, bundleId: answer.entry.id } })
+    },
+    registerAgentAsker(maintainId, ask) {
+      askers.set(maintainId, ask)
+      return () => { if (askers.get(maintainId) === ask) askers.delete(maintainId) }
+    },
+    agentAsker(maintainId) {
+      return askers.get(maintainId)
     },
     openPrDialog(maintainId) {
       const { prDialog: _drop, ...rest } = state.team

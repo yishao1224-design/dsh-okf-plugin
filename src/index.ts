@@ -563,6 +563,8 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     agentActor: settings.team?.agentActor ?? 'dsh/agent',
     // A local knowledge base carries no scripts/okf.js; its sessions run the plugin's own.
     okfScript: fileURLToPath(new URL('./okf.js', import.meta.url)),
+    // With the model tools, a maintenance session writes the pull request summary (wiki_pr_draft).
+    agentDraft: settings.tools !== false,
   }
   const teamRow = settings.team ?? {}
   // The setup skill DSH can run now: a copy in a skill folder, else the one this plugin serves.
@@ -600,6 +602,7 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     autoMergeLabel: teamRow.autoMergeLabel ?? 'wiki-auto-merge',
     agentActor: teamRow.agentActor ?? 'dsh/agent',
     allowDiscard: teamRow.allowDelete === true,
+    agentDraft: settings.tools !== false,
     commitAuthor: teamRow.commitAuthor ?? 'DSH Wiki <dsh-wiki@users.noreply.github.com>',
     timeoutMs: count(settings.gitTimeoutMs, 300_000, 'gitTimeoutMs'),
     ...teamRow.url === undefined || teamRow.url.trim() === ''
