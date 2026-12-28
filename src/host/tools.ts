@@ -18,29 +18,42 @@
 import { LibraryError } from './library.ts'
 import type { Team } from './team.ts'
 import type { TextBlock, ToolDefinition, ToolRunContext } from '../types/contract.ts'
-import type { MaintainRecord } from '../types/okf.ts'
+import { repoLabel } from '../shared/gitweb.ts'
+import type { MaintainRecord, SyncedRepo } from '../types/okf.ts'
 
 /** The tool names, for the README and the smoke test. */
 export const TOOL_NAMES = { sync: 'wiki_sync_from_code', openPr: 'wiki_open_pr', draft: 'wiki_pr_draft' } as const
 
 /** What `wiki_sync_from_code` answers. */
 export type SyncToolValue =
-  | { status: 'up-to-date', folder: string, commit: string }
+  | { status: 'up-to-date', folder: string, repos: SyncedRepo[] }
   | {
     status: 'task'
     folder: string
     wiki: string
     workspace: string
     branch: string
-    /** The wiki recorded no usable code commit: the task reads the code through. */
+    /** The wiki recorded no usable commit of any repository: the task reads the code through. */
     readThrough: boolean
-    from?: string
-    to: string
+    /** Each code repository of the project and what the sync found in it. */
+    repos: SyncedRepo[]
     files: number
     pages: number
     task: string
   }
-  | { status: 'nothing-to-do', folder: string, workspace: string, to: string }
+  | { status: 'nothing-to-do', folder: string, workspace: string, repos: SyncedRepo[] }
+
+/** Where each repository is, e.g. `commit 1234567890`, or with names when there are several. */
+function commitsOf(repos: readonly SyncedRepo[]): string {
+  return repos.length === 1 ? `commit ${(repos[0]?.to ?? '').slice(0, 10)}` : repos.map(repo => `${repoLabel(repo.repo)} at ${repo.to.slice(0, 10)}`).join(', ')
+}
+
+/** What moved, one phrase per repository. */
+function movedText(repos: readonly SyncedRepo[]): string {
+  const [only] = repos
+  if (repos.length === 1) return `The code moved from ${(only?.from ?? '').slice(0, 10)} to ${(only?.to ?? '').slice(0, 10)}`
+  return `The project's code: ${repos.map(repo => `${repoLabel(repo.repo)} ${repo.state === 'new' ? `is read through (at ${repo.to.slice(0, 10)})` : repo.state === 'same' ? 'has not changed' : `moved from ${(repo.from ?? '').slice(0, 10)} to ${repo.to.slice(0, 10)}`}`).join('; ')}`
+}
 
 /** What `wiki_open_pr` answers. */
 export type OpenPrToolValue =
@@ -131,7 +144,7 @@ export function wikiTools(team: Team): ToolDefinition[] {
   const sync: ToolDefinition = {
     name: TOOL_NAMES.sync,
     description: [
-      'Team Wiki: Sync from code. Checks whether a project\'s code repository has commits its wiki does not reflect yet.',
+      'Team Wiki: Sync from code. Checks whether a project\'s code repositories (one or several) have commits its wiki does not reflect yet.',
       'If not, answers status "up-to-date" and there is nothing to do.',
       'If so, it prepares the project\'s maintenance workspace (a wiki branch, the code checked out read-only under .code/) and answers status "task" with the workspace and a task listing the changed code and the wiki pages that cite it.',
       'Do that task: edit the pages in the workspace, run the lint it names, then call wiki_open_pr.',
@@ -142,12 +155,12 @@ export function wikiTools(team: Team): ToolDefinition[] {
       schema: { type: 'object' },
       render: (_args, value) => {
         const answer = value as SyncToolValue
-        if (answer.status === 'up-to-date') return text(`The ${answer.folder} wiki already reflects the code (commit ${answer.commit.slice(0, 10)}). Nothing to do.`)
-        if (answer.status === 'nothing-to-do') return text(`The ${answer.folder} wiki records commit ${answer.to.slice(0, 10)} now, and no page needs changing. Nothing to do.`)
+        if (answer.status === 'up-to-date') return text(`The ${answer.folder} wiki already reflects the code (${commitsOf(answer.repos)}). Nothing to do.`)
+        if (answer.status === 'nothing-to-do') return text(`The ${answer.folder} wiki records ${commitsOf(answer.repos)} now, and no page needs changing. Nothing to do.`)
         return text([
           answer.readThrough
-            ? `The ${answer.wiki} wiki records no code commit it can diff from, so this is a full read-through of the code at ${answer.to.slice(0, 10)}.`
-            : `The code moved from ${(answer.from ?? '').slice(0, 10)} to ${answer.to.slice(0, 10)}: ${String(answer.files)} files changed, ${String(answer.pages)} wiki pages cite them.`,
+            ? `The ${answer.wiki} wiki records no code commit it can diff from, so this is a full read-through of the code (${commitsOf(answer.repos)}).`
+            : `${movedText(answer.repos)}: ${String(answer.files)} files changed, ${String(answer.pages)} wiki pages cite them.`,
           `Workspace: ${answer.workspace} (branch ${answer.branch}). Paths in the task are relative to it.`,
           `When the pages are done, call ${TOOL_NAMES.openPr} with folder "${answer.folder}".`,
           '',
@@ -158,14 +171,14 @@ export function wikiTools(team: Team): ToolDefinition[] {
     async execute(args, exec) {
       const folder = await wikiOf(team, strings(args, ['folder']).folder, exec)
       const answer = await team.sync(folder)
-      if (!('record' in answer)) return plain<SyncToolValue>({ status: 'up-to-date', folder, commit: answer.commit })
+      if (!('record' in answer)) return plain<SyncToolValue>({ status: 'up-to-date', folder, repos: [...answer.repos] })
       const info = answer.sync
       const task = answer.initialize?.prompt
       if (info === undefined || task === undefined) {
         if (answer.initializeError !== undefined) throw new Error(answer.initializeError)
-        return plain<SyncToolValue>({ status: 'nothing-to-do', folder, workspace: answer.workspace, to: info?.to ?? '' })
+        return plain<SyncToolValue>({ status: 'nothing-to-do', folder, workspace: answer.workspace, repos: [...info?.repos ?? []] })
       }
-      if (info.upToDate === true) return plain<SyncToolValue>({ status: 'up-to-date', folder, commit: info.to })
+      if (info.upToDate === true) return plain<SyncToolValue>({ status: 'up-to-date', folder, repos: [...info.repos] })
       return plain<SyncToolValue>({
         status: 'task',
         folder,
@@ -173,8 +186,7 @@ export function wikiTools(team: Team): ToolDefinition[] {
         workspace: answer.workspace,
         branch: answer.record.branch,
         readThrough: info.fallback === true,
-        ...info.from === undefined ? {} : { from: info.from },
-        to: info.to,
+        repos: [...info.repos],
         files: info.files,
         pages: info.pages,
         task,

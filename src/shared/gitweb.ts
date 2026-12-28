@@ -114,3 +114,43 @@ export function fixSourceLinks(text: string): { text: string, count: number } {
   })
   return { text: out, count }
 }
+
+/**
+ * What identifies a repository whatever way its URL is written (https or ssh,
+ * with or without a user name or `.git`, any case).
+ * @param url - the remote.
+ * @returns the key to compare.
+ */
+export function repoKey(url: string): string {
+  return webUrl(url).toLowerCase()
+}
+
+/**
+ * A short name for a repository: the last part of its URL.
+ * @param url - the remote.
+ * @returns e.g. `payments-service`.
+ */
+export function repoLabel(url: string): string {
+  const last = webUrl(url).split(/[/:]/).filter(part => part !== '').at(-1) ?? url
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
+}
+
+/**
+ * Whether a text links to a repository, and not only to one whose name starts the same.
+ * @param text - e.g. a line of a page's frontmatter.
+ * @param url - the remote.
+ * @returns true when a link into that repository is in the text.
+ */
+export function mentionsRepo(text: string, url: string): boolean {
+  const key = repoKey(url)
+  if (key === '') return false
+  const plain = text.toLowerCase().replace(/\/\/[^@/\s]+@/g, '//')
+  for (let at = plain.indexOf(key); at >= 0; at = plain.indexOf(key, at + 1)) {
+    if (/^(\.git)?([/?#&"'`\s)\]>,;]|$)/.test(plain.slice(at + key.length, at + key.length + 5))) return true
+  }
+  return false
+}

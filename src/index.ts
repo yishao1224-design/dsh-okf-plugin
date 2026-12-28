@@ -384,7 +384,7 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     methods: ['POST'],
     handle: route(['POST'], async (request, { team }) => {
       const record = await body(request)
-      return json(await team.create({ name: required(record, 'name'), ...optionalFields(record, ['folder', 'template', 'repo', 'owner', 'summary']), ...record.initialize === true ? { initialize: true } : {}, ...optionalFields(record, ['subfolder']) }))
+      return json(await team.create({ name: required(record, 'name'), ...optionalFields(record, ['folder', 'template', 'owner', 'summary']), repos: strings(record.repos ?? record.repo), ...record.initialize === true ? { initialize: true } : {}, ...optionalFields(record, ['subfolder']) }))
     }),
   },
   [ROUTES.teamMaintain]: {
@@ -407,6 +407,14 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
     handle: route(['POST'], async (request, { team }) => {
       const record = await body(request)
       return json(await team.sync(required(record, 'folder')))
+    }),
+  },
+  [ROUTES.teamRepos]: {
+    methods: ['POST'],
+    handle: route(['POST'], async (request, { team }) => {
+      const record = await body(request)
+      if (!Array.isArray(record.repos)) throw new LibraryError('bad-request', '"repos" must be a list of repository URLs.')
+      return json(await team.setRepos(required(record, 'folder'), strings(record.repos)))
     }),
   },
   [ROUTES.teamInitialize]: {
@@ -476,6 +484,15 @@ async function folderKind(path: string): Promise<NonNullable<PickFolderAnswer['k
   } catch {
     return 'other'
   }
+}
+
+/**
+ * The strings in a field that takes a list (or one string, as older pages send).
+ * @param value - the field.
+ * @returns the strings; anything else in it is dropped.
+ */
+function strings(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === 'string')
 }
 
 /**

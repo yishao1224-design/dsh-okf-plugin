@@ -10,13 +10,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PanelIconProps, Translate } from '../types/contract.ts'
-import type { LibraryEntry, MaintainRecord, OpenPrAnswer, ProjectWiki, PullView, ReviewAnswer, TeamStatus, WikiPage } from '../types/okf.ts'
+import type { LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PullView, ReposAnswer, ReviewAnswer, SyncedRepo, TeamStatus, WikiPage } from '../types/okf.ts'
 import { BookIcon, Button, useOkf } from './components.tsx'
 import type { OkfInjected } from './components.tsx'
 import type { OkfKey } from './locales.ts'
 import type { AgentAsker, OkfState, OkfStore, OpenOutcome } from './store.ts'
 import { st, sx } from './styles.ts'
-import { webUrl } from '../shared/gitweb.ts'
+import { repoLabel, webUrl } from '../shared/gitweb.ts'
 
 /** How often an open workspace pull request is checked for a merge. */
 const PR_POLL_MS = 3 * 60_000
@@ -224,7 +224,7 @@ function WikisTab({ store, state, data, t, onCreate }: { readonly store: OkfStor
               <div style={st('twCardName')}>
                 <span>{wiki.name}</span>
                 {wiki.maintainId !== undefined && <span style={sx('badge', 'badgeBrand')}>{t('team.beingMaintained')}</span>}
-                {wiki.code?.behind === true && <span style={sx('badge', 'badgeWarn')} title={codeTitle(wiki, t)}>{t('team.codeUpdated')}</span>}
+                {wiki.code?.some(item => item.behind === true) === true && <span style={sx('badge', 'badgeWarn')} title={codeTitle(wiki, t)}>{t('team.codeUpdated')}</span>}
               </div>
               <div style={st('twMono')}>{wiki.folder}/{wiki.owner === undefined ? '' : ` · ${wiki.owner}`}</div>
               {wiki.summary !== undefined && <div style={{ ...st('twMeta'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={wiki.summary}>{wiki.summary}</div>}
@@ -411,6 +411,7 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
   const [tab, setTab] = useState<'pulls' | 'pages' | 'review'>('pulls')
   const [busy, setBusy] = useState<'maintain' | 'preview' | 'publish' | 'sync' | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
+  const [editingRepos, setEditingRepos] = useState(false)
   const detail = state.team.wikis[wiki.folder]
   useEffect(() => {
     if (detail === undefined || detail.status === 'idle') void store.loadWiki(wiki.folder)
@@ -434,15 +435,14 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
     store.syncWiki(wiki.folder).then((outcome) => {
       setBusy(undefined)
       if ('upToDate' in outcome) {
-        store.setNotice({ kind: 'ok', text: t('team.syncUpToDate', { commit: outcome.commit.slice(0, 10) }) })
+        store.setNotice({ kind: 'ok', text: upToDateText(outcome.repos, t) })
         return
       }
       if (!outcome.opened) setError(manualText(outcome, t))
       const sync = outcome.answer.sync
       const lead = sync === undefined ? ''
-        : sync.upToDate === true ? t('team.syncUpToDate', { commit: sync.to.slice(0, 10) })
-          : sync.fallback === true ? t('team.syncFallback')
-            : t('team.syncFound', { files: sync.files, pages: sync.pages, from: (sync.from ?? '').slice(0, 10), to: sync.to.slice(0, 10) })
+        : sync.upToDate === true ? upToDateText(sync.repos, t)
+          : sync.fallback === true ? t('team.syncFallback') : syncedText(sync, t)
       const notice = initText(outcome, t)
       store.setNotice({ kind: notice?.kind ?? 'ok', text: [lead, notice?.text].filter(part => part !== undefined && part !== '').join('\n') })
     }, (failure: unknown) => {
@@ -478,6 +478,12 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
       setError((failure as Error).message)
     })
   }
+  const repos = wiki.roundRepos ?? wiki.repos ?? []
+  const reposSaved = (answer: ReposAnswer, read: boolean): void => {
+    setEditingRepos(false)
+    store.setNotice({ kind: 'ok', text: t('team.reposSaved', { branch: answer.record.branch }) })
+    if (read) syncCode()
+  }
   const pages = detail?.data?.pages ?? []
   const needsReview = pages.filter(page => page.review === 'unreviewed' || page.overdue)
   return (
@@ -489,13 +495,16 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
           {wiki.summary !== undefined && <div style={{ ...st('twMeta'), marginTop: 4 }}>{wiki.summary}</div>}
           <div style={{ ...st('note'), marginTop: 4 }}>
             {wiki.owner !== undefined && <span>{t('team.owner', { owner: wiki.owner })} · </span>}
-            {wiki.repo !== undefined && (/^https?:\/\//.test(wiki.repo)
-              ? <><a style={st('twLink')} href={wiki.repo} target="_blank" rel="noreferrer">{t('team.codeRepo')}</a> · </>
-              : <span>{wiki.repo} · </span>)}
             {wiki.published === undefined
               ? <span>{t('team.notPublished')}</span>
               : <span title={wiki.published.path}>{wiki.published.updated === undefined ? t('team.published') : t('team.publishedAt', { at: wiki.published.updated })}</span>}
             {!wiki.registered && <span> · {t('team.notRegistered')}</span>}
+          </div>
+          <div style={{ ...st('note'), marginTop: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            <span>{t('team.codeRepos')}</span>
+            {repos.length === 0 && <span>{t('team.noRepos')}</span>}
+            {repos.map(repo => <RepoLink key={repo} repo={repo} wiki={wiki} t={t} />)}
+            <Button style={{ minHeight: 22 }} disabled={busy !== undefined || wiki.missing === true} title={t('team.editReposHint')} onClick={() => { setEditingRepos(true) }}>{repos.length === 0 ? t('team.addRepo') : t('team.editRepos')}</Button>
           </div>
           {record !== undefined && (
             <div style={{ ...st('note'), marginTop: 4 }}>
@@ -508,7 +517,7 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
           <Button variant="primary" disabled={busy !== undefined || wiki.missing === true} title={t('team.maintainHint')} onClick={maintain}>
             {busy === 'maintain' ? t('team.opening') : record === undefined ? t('team.maintain') : t('team.maintainOpen')}
           </Button>
-          <Button disabled={busy !== undefined || wiki.missing === true || wiki.repo === undefined} title={wiki.repo === undefined ? t('team.initNoRepo') : codeTitle(wiki, t)} onClick={syncCode}>{busy === 'sync' ? t('team.syncing') : t('team.sync')}</Button>
+          <Button disabled={busy !== undefined || wiki.missing === true || repos.length === 0} title={repos.length === 0 ? t('team.initNoRepo') : codeTitle(wiki, t)} onClick={syncCode}>{busy === 'sync' ? t('team.syncing') : t('team.sync')}</Button>
           <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.publishHint')} onClick={publish}>{busy === 'publish' ? t('team.publishing') : t('team.publish')}</Button>
           <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.previewHint')} onClick={preview}>{busy === 'preview' ? t('preview.loading') : t('team.preview')}</Button>
           {data.allowDiscard === true && record !== undefined && <DiscardControl store={store} folder={wiki.folder} t={t} />}
@@ -532,6 +541,96 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
       {tab === 'pages' && detail?.data !== undefined && <PageList pages={pages} t={t} empty={t('team.noPages')} />}
       {tab === 'review' && detail?.data !== undefined && <PageList pages={needsReview} t={t} empty={t('team.noReview')} onMark={paths => store.reviewPages(wiki.folder, paths).then((answer) => { store.setNotice(reviewNotice(answer, t)) })} />}
       {data.team !== undefined && <Pointer hub={data.team.url} wiki={wiki} t={t} />}
+      {editingRepos && <ReposDialog store={store} wiki={wiki} repos={repos} t={t} onClose={() => { setEditingRepos(false) }} onSaved={reposSaved} />}
+    </div>
+  )
+}
+
+/**
+ * One of a project's code repositories: its short name, and whether the wiki is behind it.
+ * @param props - the repository, its project.
+ * @returns the link (plain text when it is not a web URL).
+ */
+function RepoLink({ repo, wiki, t }: { readonly repo: string, readonly wiki: ProjectWiki, readonly t: T }): ReactNode {
+  const web = webUrl(repo)
+  const code = wiki.code?.find(item => item.repo === repo)
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      {/^https?:\/\//.test(web)
+        ? <a style={st('twLink')} href={web} target="_blank" rel="noreferrer" title={repo}>{repoLabel(repo)}</a>
+        : <span title={repo}>{repo}</span>}
+      {wiki.repos?.includes(repo) !== true && <span style={sx('badge', 'badgeBrand')} title={t('team.repoPendingHint')}>{t('team.repoPending')}</span>}
+      {code?.behind === true && <span style={sx('badge', 'badgeWarn')}>{code.recorded === undefined ? t('team.repoUnread') : t('team.codeUpdated')}</span>}
+    </span>
+  )
+}
+
+/**
+ * The inputs for a project's code repositories, one each, with Add and Remove.
+ * @param props - the values, and the first input's id (its label names it).
+ * @returns the fields.
+ */
+function RepoFields({ id, values, onChange, t }: { readonly id: string, readonly values: readonly string[], readonly onChange: (values: string[]) => void, readonly t: T }): ReactNode {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {values.map((value, index) => (
+        // The rows have no identity but their place; every input is controlled.
+        <div key={index} style={{ display: 'flex', gap: 6 }}>
+          <input id={index === 0 ? id : undefined} aria-label={t('team.repoNumber', { number: index + 1 })} style={st('input')} value={value} placeholder="https://github.acme.com/payments/payments-service" onChange={(event) => { onChange(values.map((item, at) => (at === index ? event.target.value : item))) }} />
+          {values.length > 1 && <Button ariaLabel={t('team.removeRepo', { number: index + 1 })} title={t('team.removeRepo', { number: index + 1 })} onClick={() => { onChange(values.filter((_, at) => at !== index)) }}>×</Button>}
+        </div>
+      ))}
+      <div><Button onClick={() => { onChange([...values, '']) }}>{t('team.addRepo')}</Button></div>
+    </div>
+  )
+}
+
+/**
+ * Change an existing project's code repositories.
+ * @param props - the project, its repositories now, what to do once saved.
+ * @returns the modal.
+ */
+function ReposDialog({ store, wiki, repos, t, onClose, onSaved }: { readonly store: OkfStore, readonly wiki: ProjectWiki, readonly repos: readonly string[], readonly t: T, readonly onClose: () => void, readonly onSaved: (answer: ReposAnswer, read: boolean) => void }): ReactNode {
+  // An empty row is ready for the one to add.
+  const [values, setValues] = useState<string[]>([...repos, ''])
+  const [read, setRead] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const next = values.map(value => value.trim()).filter(value => value !== '')
+  const adding = next.some(value => !repos.includes(value))
+  const removing = repos.some(repo => !next.includes(repo))
+  const submit = (): void => {
+    setBusy(true)
+    setError(undefined)
+    store.setRepos(wiki.folder, next).then((answer) => { onSaved(answer, read && answer.added.length > 0) }, (failure: unknown) => {
+      setBusy(false)
+      setError((failure as Error).message)
+    })
+  }
+  return (
+    <div style={st('backdrop')} role="presentation" onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
+      <form style={st('twModal')} role="dialog" aria-label={t('team.reposTitle', { name: wiki.name })} onSubmit={(event) => { event.preventDefault(); submit() }}>
+        <div style={st('header')}>
+          <h2 style={st('title')}>{t('team.reposTitle', { name: wiki.name })}</h2>
+          <span style={st('twSpacer')} />
+          <Button disabled={busy} ariaLabel={t('dialog.close')} onClick={onClose}>×</Button>
+        </div>
+        <div style={st('twModalBody')}>
+          <label style={st('label')} htmlFor="okf-edit-repo">{t('team.newRepo')}</label>
+          <RepoFields id="okf-edit-repo" values={values} onChange={setValues} t={t} />
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13, opacity: adding ? 1 : 0.5 }}>
+            <input type="checkbox" checked={read && adding} disabled={!adding} onChange={(event) => { setRead(event.target.checked) }} />
+            <span>{t('team.reposRead')}<br /><span style={st('note')}>{t('team.reposReadHint')}</span></span>
+          </label>
+          <div style={st('note')}>{t('team.reposWhere')}</div>
+          {removing && <div style={st('note')}>{t('team.reposRemoved')}</div>}
+          {error !== undefined && <div style={st('error')}>{error}</div>}
+        </div>
+        <div style={st('twModalFoot')}>
+          <Button disabled={busy} onClick={onClose}>{t('add.cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={busy || (!adding && !removing)}>{busy ? t('team.reposSaving') : t('team.reposSave')}</Button>
+        </div>
+      </form>
     </div>
   )
 }
@@ -637,19 +736,55 @@ export function reviewNotice(answer: ReviewAnswer, t: T): { kind: 'ok' | 'error'
 }
 
 /**
+ * The notice when no code repository has moved.
+ * @param repos - the project's repositories.
+ * @param t - translate.
+ * @returns the text.
+ */
+function upToDateText(repos: readonly SyncedRepo[], t: T): string {
+  return t('team.syncUpToDate', { commit: repos.length === 1 ? (repos[0]?.to ?? '').slice(0, 10) : repos.map(repo => `${repoLabel(repo.repo)} ${repo.to.slice(0, 10)}`).join(', ') })
+}
+
+/**
+ * The notice for what Sync from code found: one line, or a total and a line per repository.
+ * @param sync - what it found.
+ * @param t - translate.
+ * @returns the text.
+ */
+function syncedText(sync: NonNullable<MaintainAnswer['sync']>, t: T): string {
+  const [only] = sync.repos
+  if (sync.repos.length === 1) return t('team.syncFound', { files: sync.files, pages: sync.pages, from: (only?.from ?? '').slice(0, 10), to: (only?.to ?? '').slice(0, 10) })
+  return [
+    t('team.syncFoundMany', { files: sync.files, pages: sync.pages, repos: sync.repos.length }),
+    ...sync.repos.map((repo) => {
+      const names = { name: repoLabel(repo.repo), files: repo.files, from: (repo.from ?? '').slice(0, 10), to: repo.to.slice(0, 10) }
+      return `- ${repo.state === 'new' ? t('team.syncRepoNew', names) : repo.state === 'same' ? t('team.syncRepoSame', names) : t('team.syncRepoChanged', names)}`
+    }),
+  ].join('\n')
+}
+
+/**
  * Where a project's code stands against its wiki, for a tooltip.
  * @param wiki - the project wiki.
  * @param t - translate.
  * @returns the text.
  */
 function codeTitle(wiki: ProjectWiki, t: T): string {
-  const code = wiki.code
   const parts = [t('team.syncHint')]
-  if (code?.recorded !== undefined) parts.push(t('team.codeRecorded', { commit: code.recorded.slice(0, 10) }))
-  else parts.push(t('team.codeNotRecorded'))
-  if (code?.head !== undefined) parts.push(t('team.codeHead', { commit: code.head.slice(0, 10), at: new Date(code.checkedAt ?? '').toLocaleString() }))
-  if (code?.error !== undefined) parts.push(t('team.codeCheckFailed', { reason: code.error }))
+  const codes = wiki.code ?? []
+  if (codes.length === 0) parts.push(t('team.codeNotRecorded'))
+  for (const code of codes) {
+    if (codes.length > 1) parts.push('', repoLabel(code.repo))
+    parts.push(code.recorded === undefined ? t('team.codeNotRecorded') : t('team.codeRecorded', { commit: code.recorded.slice(0, 10) }))
+    if (code.head !== undefined) parts.push(t('team.codeHead', { commit: code.head.slice(0, 10), at: new Date(code.checkedAt ?? '').toLocaleString() }))
+    if (code.error !== undefined) parts.push(t('team.codeCheckFailed', { reason: code.error }))
+  }
   return parts.join('\n')
+}
+
+/** The folders the code is checked out in, e.g. `.code/payments, .code/ledger`. */
+function checkoutText(answer: MaintainAnswer): string {
+  return answer.initialize?.checkouts.map(item => item.code).join(', ') ?? '.code'
 }
 
 /**
@@ -665,12 +800,12 @@ function initText(outcome: OpenOutcome, t: T): { kind: 'ok' | 'error', text: str
   if (answer.setup !== undefined) {
     if (outcome.prefilled === true) return { kind: 'ok', text: t('team.setupPrefilled', { skill: answer.setup.skill }) }
     void navigator.clipboard?.writeText(answer.setup.prompt).catch(() => undefined)
-    return { kind: 'ok', text: `${t('team.initCopied', { code: answer.initialize?.code ?? '.code' })}\n\n${answer.setup.prompt}` }
+    return { kind: 'ok', text: `${t('team.initCopied', { code: checkoutText(answer) })}\n\n${answer.setup.prompt}` }
   }
   if (answer.initialize === undefined) return undefined
-  if (outcome.prefilled === true) return { kind: 'ok', text: t('team.initPrefilled', { code: answer.initialize.code }) }
+  if (outcome.prefilled === true) return { kind: 'ok', text: t('team.initPrefilled', { code: checkoutText(answer) }) }
   void navigator.clipboard?.writeText(answer.initialize.prompt).catch(() => undefined)
-  return { kind: 'ok', text: `${t('team.initCopied', { code: answer.initialize.code })}\n\n${answer.initialize.prompt}` }
+  return { kind: 'ok', text: `${t('team.initCopied', { code: checkoutText(answer) })}\n\n${answer.initialize.prompt}` }
 }
 
 function manualText(outcome: OpenOutcome, t: T): string {
@@ -869,7 +1004,8 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
   const [name, setName] = useState('')
   const [folder, setFolder] = useState('')
   const [folderTouched, setFolderTouched] = useState(false)
-  const [repo, setRepo] = useState('')
+  const [repoFields, setRepoFields] = useState([''])
+  const repos = repoFields.map(value => value.trim()).filter(value => value !== '')
   const [owner, setOwner] = useState('')
   const [summary, setSummary] = useState('')
   const [initialize, setInitialize] = useState(true)
@@ -892,7 +1028,7 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
   const submit = (): void => {
     setBusy(true)
     setError(undefined)
-    store.createWiki({ name: name.trim(), folder: shownFolder, template, ...repo.trim() === '' ? {} : { repo: repo.trim() }, ...owner.trim() === '' ? {} : { owner: owner.trim() }, ...summary.trim() === '' ? {} : { summary: summary.trim() }, ...initialize && repo.trim() !== '' ? { initialize: true } : {} }).then((outcome) => {
+    store.createWiki({ name: name.trim(), folder: shownFolder, template, ...repos.length === 0 ? {} : { repos }, ...owner.trim() === '' ? {} : { owner: owner.trim() }, ...summary.trim() === '' ? {} : { summary: summary.trim() }, ...initialize && repos.length > 0 ? { initialize: true } : {} }).then((outcome) => {
       setBusy(false)
       const init = initText(outcome, t)
       const moved = outcome.answer.imported
@@ -922,7 +1058,7 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
           <input id="okf-new-folder" style={{ ...st('input'), fontFamily: 'ui-monospace, monospace' }} value={shownFolder} onChange={(event) => { setFolderTouched(true); setFolder(event.target.value) }} />
           <div style={st('note')}>{t('team.newWhere', { repo: data.team?.name ?? '', path })}</div>
           <label style={st('label')} htmlFor="okf-new-repo">{t('team.newRepo')}</label>
-          <input id="okf-new-repo" style={st('input')} value={repo} placeholder="https://github.acme.com/payments/payments-service" onChange={(event) => { setRepo(event.target.value) }} />
+          <RepoFields id="okf-new-repo" values={repoFields} onChange={setRepoFields} t={t} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
             <div>
               <label style={st('label')} htmlFor="okf-new-owner">{t('team.newOwner')}</label>
@@ -933,8 +1069,8 @@ function NewWikiDialog({ store, data, t, onClose }: { readonly store: OkfStore, 
               <input id="okf-new-summary" style={st('input')} value={summary} onChange={(event) => { setSummary(event.target.value) }} />
             </div>
           </div>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13, opacity: repo.trim() === '' ? 0.5 : 1 }}>
-            <input type="checkbox" checked={initialize && repo.trim() !== ''} disabled={repo.trim() === ''} onChange={(event) => { setInitialize(event.target.checked) }} />
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13, opacity: repos.length === 0 ? 0.5 : 1 }}>
+            <input type="checkbox" checked={initialize && repos.length > 0} disabled={repos.length === 0} onChange={(event) => { setInitialize(event.target.checked) }} />
             <span>{t('team.newInitialize')}<br /><span style={st('note')}>{t('team.newInitializeHint')}</span></span>
           </label>
           <label style={st('label')} htmlFor="okf-new-template">{t('team.newTemplate')}</label>

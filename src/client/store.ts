@@ -11,7 +11,7 @@ import type {
   GraphAnswer,
   DiscardAnswer,
   ResetAnswer,
-  AddLocalAnswer, BundleSummary, ChangesAnswer, EditWorkspaceAnswer, FetchRequest, LibraryEntry, MaintainAnswer, OpenPrAnswer, PageContent, PublishAnswer, ReviewAnswer, SyncAnswer,
+  AddLocalAnswer, BundleSummary, ChangesAnswer, EditWorkspaceAnswer, FetchRequest, LibraryEntry, MaintainAnswer, OpenPrAnswer, PageContent, PublishAnswer, ReposAnswer, ReviewAnswer, SyncAnswer,
   PickFolderAnswer, PullsAnswer, SessionSelection, TeamStatus, WikiDetail,
 } from '../types/okf.ts'
 import type { LayoutService, UiWorkspaceService, WorkspacesService, WorkspaceView } from '../types/contract.ts'
@@ -236,13 +236,15 @@ export interface OkfStore {
   loadWiki(folder: string): Promise<void>
   loadPulls(force?: boolean): Promise<void>
   /** Create a project wiki, then open a session in its new workspace. */
-  createWiki(request: { name: string, folder?: string, template?: string, repo?: string, owner?: string, summary?: string, initialize?: boolean }): Promise<OpenOutcome>
+  createWiki(request: { name: string, folder?: string, template?: string, repos?: readonly string[], owner?: string, summary?: string, initialize?: boolean }): Promise<OpenOutcome>
   /** Check out the project's code in its workspace and open a session with the read-through task prefilled. */
   initializeWiki(folder: string): Promise<OpenOutcome>
   /** Mark pages of a project wiki reviewed and open or update the project's pull request. */
   reviewPages(folder: string, paths: readonly string[]): Promise<ReviewAnswer>
   /** Sync from code: diff the code since the wiki's recorded commit and open a session with the update task prefilled. */
-  syncWiki(folder: string): Promise<OpenOutcome | { readonly upToDate: true, readonly commit: string }>
+  syncWiki(folder: string): Promise<OpenOutcome | Extract<SyncAnswer, { readonly upToDate: true }>>
+  /** Set a project's code repositories, in its maintenance round (the pull request carries the registry change). */
+  setRepos(folder: string, repos: readonly string[]): Promise<ReposAnswer>
   /** Open (or make) the project wiki's maintenance workspace and a session there. */
   maintainWiki(folder: string): Promise<OpenOutcome>
   /** kb-publish: render the wiki into published/Projects/ and open its pull request. */
@@ -582,6 +584,11 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       const answer = await call<SyncAnswer>(fetcher, ROUTES.teamSync, { method: 'POST', body: { folder }, timeoutMs: GIT_TIMEOUT_MS * 2 })
       if ('upToDate' in answer) return answer
       return afterMaintain(answer)
+    },
+    async setRepos(folder, repos) {
+      const answer = await call<ReposAnswer>(fetcher, ROUTES.teamRepos, { method: 'POST', body: { folder, repos }, timeoutMs: GIT_TIMEOUT_MS })
+      await Promise.all([refreshLibrary(), loadTeam()])
+      return answer
     },
     async maintainWiki(folder) {
       const answer = await call<MaintainAnswer>(fetcher, ROUTES.teamMaintain, { method: 'POST', body: { folder }, timeoutMs: GIT_TIMEOUT_MS })

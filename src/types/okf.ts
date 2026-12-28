@@ -291,6 +291,7 @@ export const ROUTES = {
   teamSetup: `${API_BASE}/team/setup`,
   teamInitialize: `${API_BASE}/team/initialize`,
   teamSync: `${API_BASE}/team/sync`,
+  teamRepos: `${API_BASE}/team/repos`,
   teamReview: `${API_BASE}/team/review`,
   teamChanges: `${API_BASE}/team/changes`,
   teamOpenPr: `${API_BASE}/team/open-pr`,
@@ -340,8 +341,10 @@ export interface ProjectWiki {
   readonly name: string
   /** Listed in the hub's AGENTS.md registry (else found by its SCHEMA.md). */
   readonly registered: boolean
-  /** From the registry: the project's code repository, summary and owner. */
-  readonly repo?: string
+  /** From the registry: the project's code repositories, summary and owner. */
+  readonly repos?: readonly string[]
+  /** The repositories as the open maintenance round has them, when it added or removed some. */
+  readonly roundRepos?: readonly string[]
   readonly summary?: string
   readonly owner?: string
   /** Registered, but its bundle folder is not on the base branch. */
@@ -351,19 +354,41 @@ export interface ProjectWiki {
   readonly stats: WikiStats
   /** The open maintenance workspace for it, if any. */
   readonly maintainId?: string
-  /**
-   * Its code repository against the wiki: the commit the wiki records
-   * (SCHEMA.md `code_commit`, else the one its sources cite most), and the
-   * latest commit Refresh saw (`git ls-remote`).
-   */
-  readonly code?: {
-    readonly recorded?: string
-    readonly head?: string
-    readonly checkedAt?: string
-    readonly error?: string
-    /** The code moved past what the wiki records. */
-    readonly behind?: true
-  }
+  /** Each of its code repositories (in the order of `repos`) against the wiki. */
+  readonly code?: readonly CodeState[]
+}
+
+/**
+ * A code repository against the project wiki: the commit the wiki records
+ * (its log.md sync entry, else the one its sources cite most), and the latest
+ * commit Refresh saw (`git ls-remote`).
+ */
+export interface CodeState {
+  readonly repo: string
+  readonly recorded?: string
+  readonly head?: string
+  readonly checkedAt?: string
+  readonly error?: string
+  /** The code moved past what the wiki records, or the wiki has read the project's other repositories but not this one. */
+  readonly behind?: true
+}
+
+/** What Sync from code found in one repository. */
+export interface SyncedRepo {
+  readonly repo: string
+  /** `new`: the wiki had no usable commit for it, so it is read through. */
+  readonly state: 'changed' | 'new' | 'same'
+  readonly from?: string
+  readonly to: string
+  readonly files: number
+}
+
+/** What changing a project's code repositories did, in its maintenance round. */
+export interface ReposAnswer {
+  readonly record: MaintainRecord
+  readonly repos: readonly string[]
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
 }
 
 /** A page of a project wiki, with its review state. */
@@ -516,15 +541,16 @@ export interface MaintainAnswer {
   readonly entry: LibraryEntry
   readonly workspace: string
   readonly created: boolean
-  /** Initialize from code: where the code is checked out, and the task to prefill in the session. */
-  readonly initialize?: { readonly code: string, readonly repo: string, readonly commit: string, readonly prompt: string }
+  /** Initialize or Sync from code: where each repository is checked out, and the task to prefill in the session. */
+  readonly initialize?: { readonly checkouts: ReadonlyArray<{ readonly code: string, readonly repo: string, readonly commit: string }>, readonly prompt: string }
   readonly initializeError?: string
   /**
    * Sync from code: the commits compared, how many files changed and how many
-   * pages cite them. `upToDate` when nothing changed; `fallback` when the wiki
-   * records no usable commit and the task is the full read-through.
+   * pages cite them, over all of the project's repositories. `upToDate` when
+   * nothing changed; `fallback` when the wiki records no usable commit for any
+   * of them and the task is the full read-through.
    */
-  readonly sync?: { readonly from?: string, readonly to: string, readonly files: number, readonly pages: number, readonly upToDate?: true, readonly fallback?: true }
+  readonly sync?: { readonly repos: readonly SyncedRepo[], readonly files: number, readonly pages: number, readonly upToDate?: true, readonly fallback?: true }
   /**
    * New project wiki with a setup skill (okf-generate) DSH can run: the bundle
    * is laid out, and `prompt` (which fills in the schema, and carries the
@@ -568,7 +594,7 @@ export interface ReviewAnswer {
 }
 
 /** What Sync from code did: nothing when the code has not moved, else the round it started. */
-export type SyncAnswer = MaintainAnswer | { readonly upToDate: true, readonly commit: string }
+export type SyncAnswer = MaintainAnswer | { readonly upToDate: true, readonly repos: readonly SyncedRepo[] }
 
 /** What Publish did. */
 /** What Discard local round did. */

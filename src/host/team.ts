@@ -44,24 +44,24 @@ import { judge } from './eligibility.ts'
 import type { ChangedFile } from './eligibility.ts'
 import { parsePage, text as metaText } from './frontmatter.ts'
 import { parseRemote } from './git.ts'
-import { addRegistryRow, parseRegistry } from './registry.ts'
+import { addRegistryRow, parseRegistry, setRegistryRepos, splitRepos, uniqueRepos } from './registry.ts'
 import { suggestPr } from './summary.ts'
 import type { SummaryFile } from './summary.ts'
 import { adoName, publishedDir, publishedProject, renderBundle, webUrl } from './publish.ts'
-import { fixSourceLinks, sourceTemplate } from '../shared/gitweb.ts'
+import { fixSourceLinks, mentionsRepo, repoKey, repoLabel, sourceTemplate } from '../shared/gitweb.ts'
 import type { BundleFile } from './publish.ts'
 import { GitHub, parseGitHubRemote } from './github.ts'
 import type { ChecksState, PullRequest, PullSummary } from './github.ts'
 import { AzureDevOps } from './azure.ts'
 import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
-import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt } from './codesync.ts'
+import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, linesAbout, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt, type SyncTaskRepo } from './codesync.ts'
 import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
 import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
 import type {
-  ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, ImportSummary, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReviewAnswer, SyncAnswer,
+  ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, ImportSummary, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReposAnswer, ReviewAnswer, SyncAnswer, SyncedRepo,
   PullsAnswer, PullView, TeamConfig, TeamStatus, WikiDetail, WikiPage, WikiStats,
 } from '../types/okf.ts'
 
@@ -147,7 +147,7 @@ interface TeamFile {
   /** The repository has no commits yet (Set up the hub fills it). */
   empty?: boolean
   maintains: MaintainRecord[]
-  /** The latest commit of each project's code repository, by wiki folder, as Refresh last saw it. */
+  /** The latest commit of each code repository, by its `repoKey`, as Refresh last saw it. */
   code?: Record<string, { head?: string, checkedAt: string, error?: string }>
 }
 
@@ -177,6 +177,8 @@ export interface Team {
   initialize(folder: string): Promise<MaintainAnswer>
   /** Bring the project's code up to date in its workspace and write the task to update the pages its changes affect. */
   sync(folder: string): Promise<SyncAnswer>
+  /** Set a project's code repositories (its registry row) in its maintenance round. */
+  setRepos(folder: string, repos: readonly string[]): Promise<ReposAnswer>
   /** Mark pages reviewed by the person behind the token, in the project's round, and open or update its pull request. */
   review(folder: string, paths: readonly string[]): Promise<ReviewAnswer>
   /**
@@ -211,7 +213,7 @@ interface ProjectInfo {
   readonly folder: string
   readonly name: string
   readonly registered: boolean
-  readonly repo?: string
+  readonly repos?: readonly string[]
   readonly summary?: string
   readonly owner?: string
 }
@@ -227,13 +229,27 @@ export interface CreateRequest {
    * log.md and source files, migrated to the current OKF rules).
    */
   readonly template?: string
-  /** The project's code repository, for the registry row. */
-  readonly repo?: string
+  /** The project's code repositories, for the registry row. */
+  readonly repos?: readonly string[]
   readonly owner?: string
   readonly summary?: string
   /** Also check out the code repository and hand the session the read-through task. */
   readonly initialize?: boolean
 }
+
+/** A code repository checked out in a maintenance workspace. */
+interface CodeCheckout {
+  readonly url: string
+  /** Workspace-relative, e.g. `.code/payments-service`. */
+  readonly rel: string
+  readonly target: string
+  readonly commit: string
+  /** Its clone has no file contents until they are read, so git there may need to fetch. */
+  readonly token: string | undefined
+}
+
+/** How many code repositories a project may have. */
+const REPO_CAP = 20
 
 export { publishedDir } from './publish.ts'
 
@@ -623,7 +639,7 @@ export function openTeam(options: TeamOptions): Team {
         folder: entry.bundle,
         name: entry.project,
         registered: true,
-        ...entry.repo === undefined ? {} : { repo: entry.repo },
+        ...entry.repos === undefined ? {} : { repos: entry.repos },
         ...entry.summary === undefined ? {} : { summary: entry.summary },
         ...entry.owner === undefined ? {} : { owner: entry.owner },
       }))
@@ -642,21 +658,27 @@ export function openTeam(options: TeamOptions): Team {
 
   /** Every project wiki on the base branch, with counts (cached per commit). */
   /**
-   * The code commit a bundle folder reflects: the newest log.md sync entry
-   * (then rotated archive logs, newest year first), else SCHEMA.md's
-   * `code_commit` from earlier syncs, else the commit its pages cite most.
+   * The commit a bundle folder reflects of each code repository: the newest
+   * log.md sync entry (then rotated archive logs, newest year first), else
+   * SCHEMA.md's `code_commit` from earlier syncs (when a project had one
+   * repository, now its first), else the commit its pages cite most.
    */
-  const recordedCommit = async (dir: string): Promise<string | undefined> => {
-    const fromLog = logCommit(await readFile(join(dir, 'log.md'), 'utf8').catch(() => ''))
-    if (fromLog !== undefined) return fromLog
+  const recordedCommits = async (dir: string, repos: readonly string[]): Promise<Array<{ readonly commit: string, readonly named: boolean } | undefined>> => {
     const rotated = (await readdir(join(dir, 'archive')).catch(() => [] as string[])).filter(name => /^log-\d{4}\.md$/.test(name)).sort().reverse()
-    for (const name of rotated) {
-      const found = logCommit(await readFile(join(dir, 'archive', name), 'utf8').catch(() => ''))
-      if (found !== undefined) return found
-    }
+    const logs = await Promise.all([join(dir, 'log.md'), ...rotated.map(name => join(dir, 'archive', name))].map(path => readFile(path, 'utf8').catch(() => '')))
+    const out: Array<{ readonly commit: string, readonly named: boolean } | undefined> = repos.map(repo => logCommit(logs, repos, repo))
+    if (out.every(item => item !== undefined)) return out
     const fromSchema = schemaCommit(await readFile(join(dir, 'SCHEMA.md'), 'utf8').catch(() => ''))
-    if (fromSchema !== undefined) return fromSchema
-    return citedCommit((await bundleFrontmatters(dir)).map(page => page.frontmatter))
+    if (out.length > 0 && out[0] === undefined && fromSchema !== undefined) out[0] = { commit: fromSchema, named: false }
+    if (out.every(item => item !== undefined)) return out
+    const pages = await bundleFrontmatters(dir)
+    return out.map((item, index) => {
+      if (item !== undefined) return item
+      const repo = repos[index] ?? ''
+      // With several repositories only a link into this one says anything about it.
+      const commit = citedCommit(pages.map(page => repos.length === 1 ? page.frontmatter : page.frontmatter.split('\n').filter(line => mentionsRepo(line, repo)).join('\n')))
+      return commit === undefined ? undefined : { commit, named: false }
+    })
   }
 
   /** Every page of a bundle folder (captures and archive left out) with its frontmatter text. */
@@ -679,29 +701,63 @@ export function openTeam(options: TeamOptions): Team {
     return out
   }
 
-  /** A wiki with what Refresh last saw of its code repository. */
+  /** A wiki with what Refresh last saw of its code repositories. */
   const withCode = (data: TeamFile, wiki: ProjectWiki): ProjectWiki => {
-    if (wiki.repo === undefined) return wiki
-    const seen = data.code?.[wiki.folder]
-    if (seen === undefined) return wiki
-    const recorded = wiki.code?.recorded
-    const behind = recorded !== undefined && seen.head !== undefined && !sameCommit(recorded, seen.head)
+    if (wiki.code === undefined) return wiki
+    const read = wiki.code.some(item => item.recorded !== undefined)
     return {
       ...wiki,
-      code: {
-        ...recorded === undefined ? {} : { recorded },
-        ...seen.head === undefined ? {} : { head: seen.head },
-        checkedAt: seen.checkedAt,
-        ...seen.error === undefined ? {} : { error: seen.error },
-        ...behind ? { behind: true } : {},
-      },
+      code: wiki.code.map((item) => {
+        const seen = data.code?.[repoKey(item.repo)]
+        if (seen === undefined) return item
+        // Also a repository the wiki has not read, when it has read the project's others (it was just added).
+        const behind = seen.head !== undefined && (item.recorded === undefined ? read : !sameCommit(item.recorded, seen.head))
+        return {
+          ...item,
+          ...seen.head === undefined ? {} : { head: seen.head },
+          checkedAt: seen.checkedAt,
+          ...seen.error === undefined ? {} : { error: seen.error },
+          ...behind ? { behind: true } : {},
+        }
+      }),
     }
   }
 
-  /** Where a project's code repository is, and with which token it is read. */
-  const codeRemote = (url: string | undefined, name: string): { url: string, provider: GitProvider } => {
-    if (url === undefined || !/^(https?:\/\/|[\w.-]+@[\w.-]+:|ssh:\/\/)/.test(url)) {
-      throw new LibraryError('no-repo', `${name} has no code repository URL in the AGENTS.md registry. Add it to the Repo column first.`, 409)
+  /** The repositories AGENTS.md text registers for a project. */
+  const reposFor = (source: string, folder: string): readonly string[] => parseRegistry(source)?.entries.find(entry => entry.bundle === folder)?.repos ?? []
+
+  /**
+   * A project's code repositories as its open round has them: the base
+   * branch's, plus what the round added to its own AGENTS.md, less what it
+   * removed there. (A round started before someone else's change merged has an
+   * older AGENTS.md; that is not a removal.)
+   */
+  const roundRepos = async (data: TeamFile, record: MaintainRecord): Promise<string[]> => {
+    const here = reposFor(await readFile(join(record.workspace, 'AGENTS.md'), 'utf8').catch(() => ''), record.wiki)
+    const main = reposFor(await readFile(join(mainDir, 'AGENTS.md'), 'utf8').catch(() => ''), record.wiki)
+    if (data.team === undefined || record.isNew === true || here.join('\n') === main.join('\n')) return uniqueRepos([...here])
+    const start = record.baseCommit === undefined ? undefined : await git(record.workspace, ['show', `${record.baseCommit}:AGENTS.md`]).catch(() => undefined)
+    const base = start === undefined ? main : reposFor(start, record.wiki)
+    const has = (list: readonly string[], repo: string): boolean => list.some(item => repoKey(item) === repoKey(repo))
+    return uniqueRepos([...main.filter(repo => has(here, repo) || !has(base, repo)), ...here.filter(repo => !has(base, repo))])
+  }
+
+  /** The repositories a person typed: trimmed, each once; one field may hold several URLs. */
+  const cleanRepos = (repos: readonly string[]): string[] => {
+    const out = uniqueRepos(repos.flatMap(repo => splitRepos(repo.trim().slice(0, 2000))))
+    if (out.length > REPO_CAP) throw new LibraryError('too-many', `A project wiki takes at most ${String(REPO_CAP)} code repositories.`)
+    return out
+  }
+
+  /** AGENTS.md with a registry: the first one lists the bundles the repository already has, or they would drop out of the list. */
+  const seedRegistry = (source: string, projects: readonly ProjectInfo[]): string => parseRegistry(source) === undefined
+    ? projects.reduce((text, project) => addRegistryRow(text, { project: project.name, bundle: project.folder }), source)
+    : source
+
+  /** Where a code repository is, and with which token it is read. */
+  const codeRemote = (url: string, name: string): { url: string, provider: GitProvider } => {
+    if (!/^(https?:\/\/|[\w.-]+@[\w.-]+:|ssh:\/\/)\S+$/.test(url)) {
+      throw new LibraryError('no-repo', `"${url}", listed as a code repository of ${name}, is not a git URL (https or ssh).`, 409)
     }
     let remote: ReturnType<typeof parseRemote>
     try {
@@ -712,19 +768,27 @@ export function openTeam(options: TeamOptions): Team {
     return { url, provider: parseGitHubRemote(url, options.githubHost) !== undefined ? 'github' : remote.provider }
   }
 
+  /** The code repositories of a project, which needs at least one. */
+  const codeRemotes = (repos: readonly string[], name: string): Array<{ url: string, provider: GitProvider }> => {
+    if (repos.length === 0) throw new LibraryError('no-repo', `${name} has no code repository URL in the AGENTS.md registry. Add one on the project's page first.`, 409)
+    return repos.map(repo => codeRemote(repo, name))
+  }
+
+  /** A repository's latest commit (`git ls-remote`, no clone). */
+  const headOf = async (remote: { url: string, provider: GitProvider }): Promise<string | undefined> =>
+    /^([0-9a-f]{40})\s/.exec(await git(options.dir, ['ls-remote', '--', remote.url, 'HEAD'], tokenFor(remote.provider)))?.[1]
+
   /** Ask each registered code repository for its latest commit (`git ls-remote`, no clone). */
   const checkCode = async (data: TeamFile): Promise<void> => {
-    const wikis = (await listWikis(data)).map(item => item.wiki).filter(wiki => wiki.repo !== undefined && wiki.missing !== true)
+    const repos = new Map((await listWikis(data)).flatMap(({ wiki }) => (wiki.missing === true ? [] : wiki.repos ?? []).map(repo => [repoKey(repo), { repo, name: wiki.name }])))
     const checkedAt = new Date().toISOString()
     const code: NonNullable<TeamFile['code']> = {}
-    await Promise.all(wikis.map(async (wiki) => {
+    await Promise.all([...repos].map(async ([key, { repo, name }]) => {
       try {
-        const remote = codeRemote(wiki.repo, wiki.name)
-        const line = await git(options.dir, ['ls-remote', '--', remote.url, 'HEAD'], tokenFor(remote.provider))
-        const head = /^([0-9a-f]{40})\s/.exec(line)?.[1]
-        code[wiki.folder] = head === undefined ? { checkedAt, error: 'no HEAD' } : { head, checkedAt }
+        const head = await headOf(codeRemote(repo, name))
+        code[key] = head === undefined ? { checkedAt, error: 'no HEAD' } : { head, checkedAt }
       } catch (error) {
-        code[wiki.folder] = { checkedAt, error: (error as Error).message.split('\n')[0]?.slice(0, 200) ?? 'failed' }
+        code[key] = { checkedAt, error: (error as Error).message.split('\n')[0]?.slice(0, 200) ?? 'failed' }
       }
     }))
     data.code = code
@@ -747,8 +811,10 @@ export function openTeam(options: TeamOptions): Team {
       const missing = !(await exists(join(mainDir, ...folder.split('/'))))
       const pages = missing ? [] : await readWikiPages(join(mainDir, ...folder.split('/')))
       const published = await publishedOf(project.name)
-      const recorded = missing || project.repo === undefined ? undefined : await recordedCommit(join(mainDir, ...folder.split('/')))
-      const base: ProjectWiki = { ...project, stats: statsOf(pages), ...missing ? { missing: true } : {}, ...published === undefined ? {} : { published }, ...recorded === undefined ? {} : { code: { recorded } } }
+      const repos = project.repos ?? []
+      const recorded = missing || repos.length === 0 ? undefined : await recordedCommits(join(mainDir, ...folder.split('/')), repos)
+      const code = recorded === undefined ? undefined : repos.map((repo, index) => ({ repo, ...recorded[index] === undefined ? {} : { recorded: recorded[index].commit } }))
+      const base: ProjectWiki = { ...project, stats: statsOf(pages), ...missing ? { missing: true } : {}, ...published === undefined ? {} : { published }, ...code === undefined ? {} : { code } }
       statsCache.set(folder, { commit, wiki: base, pages })
       out.push({ wiki: { ...base, ...open === undefined ? {} : { maintainId: open.id } }, pages })
     }
@@ -765,7 +831,13 @@ export function openTeam(options: TeamOptions): Team {
         data = await load()
       }
     }
-    const wikis = (await listWikis(data)).map(item => withCode(data, item.wiki))
+    const wikis = await Promise.all((await listWikis(data)).map(async ({ wiki }): Promise<ProjectWiki> => {
+      const known = withCode(data, wiki)
+      const open = data.maintains.find(record => record.id === wiki.maintainId)
+      if (open === undefined || !(await isFile(join(open.workspace, 'AGENTS.md')))) return known
+      const repos = await roundRepos(data, open)
+      return repos.join('\n') === (wiki.repos ?? []).join('\n') ? known : { ...known, roundRepos: repos }
+    }))
     // Records whose workspace a person deleted by hand are not offered again.
     const maintains = data.maintains.filter(record => record.closed === undefined)
     return {
@@ -1092,17 +1164,13 @@ export function openTeam(options: TeamOptions): Team {
   })
 
   /**
-   * The project's code at its latest commit, read-only at `.code/<folder>/` in
-   * the maintenance workspace (git-ignored there). Kept between rounds with
-   * its history (but no file contents until read), so a sync can diff.
+   * Each of the project's code repositories at its latest commit, read-only
+   * in its own folder under `.code/` in the maintenance workspace
+   * (git-ignored there). Kept between rounds with its history (but no file
+   * contents until read), so a sync can diff.
    */
-  const prepareCode = async (record: MaintainRecord): Promise<{ url: string, rel: string, target: string, commit: string }> => {
-    const registry = parseRegistry(await readFile(join(record.workspace, 'AGENTS.md'), 'utf8').catch(() => ''))
-    const { url, provider } = codeRemote(registry?.entries.find(item => item.bundle === record.wiki)?.repo, record.wikiName)
-    const token = tokenFor(provider)
-    const seg = wikiSlug(record.wiki.split('/').at(-1) ?? record.wiki) || 'code'
-    const rel = `.code/${seg}`
-    const target = join(record.workspace, '.code', seg)
+  const prepareCode = async (record: MaintainRecord): Promise<CodeCheckout[]> => {
+    const remotes = codeRemotes(await roundRepos(await load(), record), record.wikiName)
     // Never part of a wiki pull request.
     const exclude = join(record.workspace, '.git', 'info', 'exclude')
     const excluded = await readFile(exclude, 'utf8').catch(() => '')
@@ -1110,28 +1178,57 @@ export function openTeam(options: TeamOptions): Team {
       await mkdir(join(exclude, '..'), { recursive: true })
       await writeFile(exclude, `${excluded.replace(/\s*$/, '')}${excluded.trim() === '' ? '' : '\n'}/.code/\n`)
     }
-    const reusable = await exists(join(target, '.git'))
-      && !(await exists(join(target, '.git', 'shallow')))
-      && await git(target, ['config', '--get', 'remote.origin.url']).catch(() => '') === url
-    if (reusable) {
-      await git(target, ['fetch', '--quiet', 'origin', 'HEAD'], token)
-      await git(target, ['checkout', '--quiet', '--force', '--detach', 'FETCH_HEAD'])
-    } else {
-      await rm(target, { recursive: true, force: true })
-      await mkdir(join(target, '..'), { recursive: true })
-      await git(join(target, '..'), ['clone', '--quiet', '--filter=blob:none', '--single-branch', '--', url, seg], token)
+    const base = join(record.workspace, '.code')
+    await mkdir(base, { recursive: true })
+    // A repository keeps the folder an earlier round cloned it into; one whose repository is gone from the project goes.
+    const place = new Map<string, string>()
+    for (const entry of await readdir(base, { withFileTypes: true })) {
+      const dir = join(base, entry.name)
+      if (!entry.isDirectory() || !(await exists(join(dir, '.git')))) continue
+      const url = await git(dir, ['config', '--get', 'remote.origin.url']).catch(() => '')
+      if (remotes.some(remote => remote.url === url) && !place.has(url) && !(await exists(join(dir, '.git', 'shallow')))) place.set(url, entry.name)
+      else await rm(dir, { recursive: true, force: true }).catch((error: unknown) => { console.warn(`[okf] could not remove the old checkout ${dir}:`, error) })
     }
-    return { url, rel, target, commit: await git(target, ['rev-parse', 'HEAD']) }
+    const reused = new Set(place.keys())
+    const own = wikiSlug(record.wiki.split('/').at(-1) ?? record.wiki) || 'code'
+    for (const { url } of remotes) {
+      if (place.has(url)) continue
+      const name = remotes.length === 1 ? own : wikiSlug(repoLabel(url)) || own
+      const taken = new Set(place.values())
+      let seg = name
+      for (let count = 2; taken.has(seg); count += 1) seg = `${name}-${String(count)}`
+      place.set(url, seg)
+    }
+    // All of them finish before a failure is reported: none is left running into the next attempt.
+    const results = await Promise.allSettled(remotes.map(async ({ url, provider }): Promise<CodeCheckout> => {
+      const token = tokenFor(provider)
+      const seg = place.get(url) ?? own
+      const target = join(base, seg)
+      if (reused.has(url)) {
+        await git(target, ['fetch', '--quiet', 'origin', 'HEAD'], token)
+        await git(target, ['checkout', '--quiet', '--force', '--detach', 'FETCH_HEAD'], token)
+      } else {
+        await rm(target, { recursive: true, force: true })
+        await git(base, ['clone', '--quiet', '--filter=blob:none', '--single-branch', '--', url, seg], token)
+      }
+      return { url, rel: `.code/${seg}`, target, commit: await git(target, ['rev-parse', 'HEAD']), token }
+    }))
+    const failures = results.flatMap((result, index) => result.status === 'rejected' ? [`${remotes.length === 1 ? '' : `${remotes[index]?.url ?? ''}: `}${(result.reason as Error).message}`] : [])
+    if (failures.length > 0) throw new LibraryError('code-failed', failures.join('\n'), 502)
+    return results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
   }
 
   /**
-   * Record in the workspace's log.md which code commit the wiki now reflects,
-   * and drop the `code_commit` an earlier sync left in SCHEMA.md (once).
+   * Record in the workspace's log.md which commit of each repository the wiki
+   * now reflects, and drop the `code_commit` an earlier sync left in SCHEMA.md (once).
    */
-  const recordCommit = async (record: MaintainRecord, commit: string, repo: string, from?: string): Promise<void> => {
+  const recordCommits = async (record: MaintainRecord, entries: ReadonlyArray<{ commit: string, repo: string, from?: string }>): Promise<void> => {
     const bundle = join(record.workspace, ...record.wiki.split('/'))
     const log = join(bundle, 'log.md')
-    await writeFile(log, addLogCommit(await readFile(log, 'utf8').catch(() => undefined), { commit, repo, ...from === undefined ? {} : { from } }, today()))
+    let text = await readFile(log, 'utf8').catch(() => undefined)
+    // Each entry goes on top, so the last one written is the project's first repository.
+    for (const entry of [...entries].reverse()) text = addLogCommit(text, entry, today())
+    if (text !== undefined) await writeFile(log, text)
     // Earlier Initialize runs asked for GitHub-shaped links (`…/_git/<repo>/blob/<sha>/<path>`),
     // which Azure DevOps answers with a 404: rewrite them while the pages are open anyway.
     let fixed = 0
@@ -1154,23 +1251,34 @@ export function openTeam(options: TeamOptions): Team {
 
   /**
    * Check out a project's code and write the session's read-through task.
+   * @param record - the round.
+   * @param ready - the checkouts, when they are already up to date.
    */
-  const checkoutCode = async (record: MaintainRecord): Promise<NonNullable<MaintainAnswer['initialize']>> => {
-    const { url, rel, commit } = await prepareCode(record)
-    await recordCommit(record, commit, url)
+  const checkoutCode = async (record: MaintainRecord, ready?: readonly CodeCheckout[]): Promise<NonNullable<MaintainAnswer['initialize']>> => {
+    const codes = ready ?? await prepareCode(record)
+    await recordCommits(record, codes.map(code => ({ commit: code.commit, repo: code.url })))
     const folder = record.wiki
-    const resource = sourceTemplate(url, commit)
+    const several = codes.length > 1
+    const [first] = codes
     const prompt = [
       skillPreamble(folder),
       '',
       `Initialize the ${record.wikiName} project wiki (the OKF bundle \`${folder}/\`) from the project's code.`,
       '',
-      `The code is checked out read-only at \`${rel}/\` (${url} at ${commit.slice(0, 10)}). Read it through before writing:`,
+      ...several
+        ? [
+            `The project's code is in ${String(codes.length)} repositories, each checked out read-only. Read all of them through before writing:`,
+            ...codes.map(code => `- \`${code.rel}/\`: ${code.url} at ${code.commit.slice(0, 10)}`),
+            '',
+            'In each repository:',
+          ]
+        : [`The code is checked out read-only at \`${first?.rel ?? ''}/\` (${first?.url ?? ''} at ${first?.commit.slice(0, 10) ?? ''}). Read it through before writing:`],
       '1. Survey: the directory tree, README and docs, build and dependency files, entry points, configuration, CI, and tests.',
       '2. Then read the main modules in full, following the code from the entry points.',
       '',
       `Write these pages in \`${folder}/\`, following its SCHEMA.md: at the bundle root, or in the folders SCHEMA.md lists under Folders (never one folder per type). If the wiki will hold more than about 20 pages, propose topic folders, one per main module, in SCHEMA.md's Folders first. All pages are unreviewed drafts (status: draft, generated: { by: "${options.agentActor}", at: "<now as an RFC 3339 date-time>" }):`,
       '- an overview: what the project is for, who uses it, its main flows;',
+      ...several ? ['- which repository does what, and how they depend on and call each other;'] : [],
       '- the architecture: the components, how they talk to each other, where data lives;',
       '- one page per main module or service: its job, key files, interfaces and dependencies;',
       '- the data model and the important entities;',
@@ -1178,11 +1286,12 @@ export function openTeam(options: TeamOptions): Team {
       '- conventions, pitfalls and open questions you noticed.',
       'Give each page a type from SCHEMA.md\'s Type registry. If none fits, stop and ask me which type to use; add a new type to the registry only after I agree.',
       '',
-      `Back every claim with the code: list the files a page relies on in its \`sources\`, each by its URL at this commit (resource: ${resource}), and cite each claim with a footnote whose label is the source id. Never copy a source into the wiki: no capture pages, nothing under \`${folder}/sources/\` (lint fails on a Markdown copy). Summarize; do not copy code wholesale.`,
+      `Back every claim with the code: list the files a page relies on in its \`sources\`, ${several ? 'each by its URL in its own repository at the commit given below' : `each by its URL at this commit (resource: ${sourceTemplate(first?.url ?? '', first?.commit ?? '')})`}, and cite each claim with a footnote whose label is the source id. Never copy a source into the wiki: no capture pages, nothing under \`${folder}/sources/\` (lint fails on a Markdown copy). Summarize; do not copy code wholesale.`,
+      ...several ? codes.map(code => `- ${repoLabel(code.url)}: resource: ${sourceTemplate(code.url, code.commit)}`) : [],
       `Link the pages to each other with relative links, then run \`node ${options.okfScript} links --bundle ${folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
       `Never edit anything under \`.code/\`. When you are done, give me a short summary of what you wrote and what you were unsure about; I will press Open pull request.`,
     ].join('\n')
-    return { code: rel, repo: url, commit, prompt }
+    return { checkouts: codes.map(code => ({ code: code.rel, repo: code.url, commit: code.commit })), prompt }
   }
 
   /** Maintain, or, for a project still in its setup pull request (not on the base branch yet), its open workspace. */
@@ -1201,49 +1310,104 @@ export function openTeam(options: TeamOptions): Team {
 
   /**
    * Sync from code: bring the project's code up to date in its workspace,
-   * diff it against the commit the wiki records, and write the task that
-   * updates the pages the changes affect. Without a usable recorded commit it
-   * falls back to Initialize's read-through.
+   * diff each repository against the commit the wiki records for it, and
+   * write the task that updates the pages the changes affect. A repository
+   * without a usable recorded commit (one just added) is read through in the
+   * same task; when that is all of them it falls back to Initialize's read-through.
    */
   const sync = async (folder: string): Promise<SyncAnswer> => {
     // Nothing new in the code: say so without starting a round.
-    const early = await serial(async () => {
+    const early = await serial(async (): Promise<SyncedRepo[] | undefined> => {
       const data = await load()
       const project = (await projectsIn(mainDir, needTeam(data))).find(candidate => candidate.folder === folder)
       if (project === undefined) return undefined
-      const remote = codeRemote(project.repo, project.name)
       const open = data.maintains.find(record => record.wiki === folder && record.closed === undefined)
-      const dir = open !== undefined && await exists(join(open.workspace, '.git')) ? join(open.workspace, ...folder.split('/')) : join(mainDir, ...folder.split('/'))
-      const recorded = await recordedCommit(dir)
-      if (recorded === undefined) return undefined
-      const head = /^([0-9a-f]{40})\s/.exec(await git(options.dir, ['ls-remote', '--', remote.url, 'HEAD'], tokenFor(remote.provider)).catch(() => ''))?.[1]
-      return head !== undefined && sameCommit(recorded, head) ? head : undefined
+      const here = open !== undefined && await exists(join(open.workspace, '.git')) ? open : undefined
+      const remotes = codeRemotes(here === undefined ? project.repos ?? [] : await roundRepos(data, here), project.name)
+      const recorded = await recordedCommits(here === undefined ? join(mainDir, ...folder.split('/')) : join(here.workspace, ...folder.split('/')), remotes.map(remote => remote.url))
+      if (recorded.some(item => item === undefined)) return undefined
+      const heads = await Promise.all(remotes.map(remote => headOf(remote).catch(() => undefined)))
+      const same = remotes.flatMap(({ url }, index): SyncedRepo[] => {
+        const head = heads[index]
+        const from = recorded[index]?.commit
+        return head !== undefined && from !== undefined && sameCommit(from, head) ? [{ repo: url, state: 'same', from, to: head, files: 0 }] : []
+      })
+      return same.length === remotes.length ? same : undefined
     })
-    if (early !== undefined) return { upToDate: true, commit: early }
+    if (early !== undefined) return { upToDate: true, repos: early }
     const opened = await openRound(folder)
-    const answer = await serial(async (): Promise<MaintainAnswer['sync'] & { init?: MaintainAnswer['initialize'] }> => {
+    const answer = await serial(async (): Promise<NonNullable<MaintainAnswer['sync']> & { init?: MaintainAnswer['initialize'] }> => {
       const record = opened.record
       const bundle = join(record.workspace, ...record.wiki.split('/'))
-      const recorded = await recordedCommit(bundle)
-      const code = await prepareCode(record)
-      const known = recorded !== undefined && await git(code.target, ['cat-file', '-e', `${recorded}^{commit}`]).then(() => true, () => false)
-      if (!known) {
-        // Nothing to diff from: read it all through, as Initialize does.
-        const init = await checkoutCode(record)
-        return { to: code.commit, files: 0, pages: 0, fallback: true, init }
+      const codes = await prepareCode(record)
+      const urls = codes.map(code => code.url)
+      const recorded = await recordedCommits(bundle, urls)
+      const pages = await bundleFrontmatters(bundle)
+      const plan: Array<{ code: CodeCheckout, state: SyncedRepo['state'], task: SyncTaskRepo }> = []
+      for (const [index, code] of codes.entries()) {
+        const from = recorded[index]?.commit
+        const task = { url: code.url, code: code.rel, to: code.commit, commits: [], changes: [], affected: [], resource: sourceTemplate(code.url, code.commit) }
+        const known = from !== undefined && await git(code.target, ['cat-file', '-e', `${from}^{commit}`]).then(() => true, () => false)
+        if (!known) {
+          // Nothing to diff from: this one is read through.
+          plan.push({ code, state: 'new', task })
+        } else if (sameCommit(from, code.commit)) {
+          plan.push({ code, state: 'same', task: { ...task, from: code.commit } })
+        } else {
+          const changes = parseCodeChanges(await git(code.target, ['diff', '--name-status', '-z', '-M', from, code.commit], code.token))
+          const commits = (await git(code.target, ['log', '--no-decorate', '--format=%h %s', `${from}..${code.commit}`])).split('\n').filter(line => line !== '')
+          const affected = affectedPages(pages.map(page => ({ path: page.path, frontmatter: linesAbout(page.frontmatter, urls, code.url) })), changes)
+          plan.push({ code, state: 'changed', task: { ...task, from, commits, changes, affected } })
+        }
       }
-      if (sameCommit(recorded, code.commit)) return { from: recorded, to: code.commit, files: 0, pages: 0, upToDate: true }
-      const changes = parseCodeChanges(await git(code.target, ['diff', '--name-status', '-z', '-M', recorded, code.commit]))
-      const commits = (await git(code.target, ['log', '--no-decorate', '--format=%h %s', `${recorded}..${code.commit}`])).split('\n').filter(line => line !== '')
-      const affected = affectedPages(await bundleFrontmatters(bundle), changes)
-      await recordCommit(record, code.commit, code.url, recorded)
-      const resource = sourceTemplate(code.url, code.commit)
-      const prompt = syncPrompt({ wikiName: record.wikiName, folder: record.wiki, url: code.url, code: code.rel, from: recorded, to: code.commit, commits, changes, affected, resource, agent: options.agentActor, date: today() })
-      return { from: recorded, to: code.commit, files: changes.length, pages: affected.length, init: { code: code.rel, repo: code.url, commit: code.commit, prompt } }
+      const info = {
+        repos: plan.map(({ code, state, task }): SyncedRepo => ({ repo: code.url, state, ...task.from === undefined ? {} : { from: task.from }, to: code.commit, files: task.changes.length })),
+        files: plan.reduce((sum, { task }) => sum + task.changes.length, 0),
+        pages: new Set(plan.flatMap(({ task }) => task.affected.map(page => page.path))).size,
+      }
+      // The wiki has read none of it: read it all through, as Initialize does.
+      if (plan.every(item => item.state === 'new')) return { ...info, fallback: true, init: await checkoutCode(record, codes) }
+      if (plan.every(item => item.state === 'same')) return { ...info, upToDate: true }
+      // An unchanged repository whose commit was only inferred gets its entry too, now that others have one.
+      await recordCommits(record, plan.flatMap(({ code, state, task }, index) => state === 'same' && recorded[index]?.named === true
+        ? []
+        : [{ commit: code.commit, repo: code.url, ...state !== 'changed' || task.from === undefined ? {} : { from: task.from } }]))
+      const prompt = syncPrompt({ wikiName: record.wikiName, folder: record.wiki, repos: plan.map(item => item.task), agent: options.agentActor, date: today() })
+      return { ...info, init: { checkouts: codes.map(code => ({ code: code.rel, repo: code.url, commit: code.commit })), prompt } }
     })
     const { init, ...info } = answer
-    // Refresh's badge reads the base branch; the workspace now records the new commit.
+    // Refresh's badge reads the base branch; the workspace now records the new commits.
     return { ...opened, sync: info, ...init === undefined ? {} : { initialize: init } }
+  }
+
+  /**
+   * Change a project's code repositories: its registry row, in the project's
+   * maintenance round (the pull request then carries AGENTS.md, for a person).
+   */
+  const setRepos = async (folder: string, wanted: readonly string[]): Promise<ReposAnswer> => {
+    const repos = cleanRepos(wanted)
+    const before = await serial(async () => {
+      const data = await load()
+      const open = data.maintains.find(record => record.wiki === folder && record.closed === undefined)
+      if (open !== undefined && await exists(join(open.workspace, '.git'))) return roundRepos(data, open)
+      return (await projectsIn(mainDir, needTeam(data))).find(project => project.folder === folder)?.repos ?? []
+    })
+    const difference = (from: readonly string[], other: readonly string[]): string[] => from.filter(repo => !other.some(item => repoKey(item) === repoKey(repo)))
+    const added = difference(repos, before)
+    const removed = difference(before, repos)
+    // What is already registered may be anything a person wrote; a new one must be a repository the sync can read.
+    for (const repo of added) codeRemote(repo, folder)
+    if (repos.join('\n') === before.join('\n')) throw new LibraryError('nothing-changed', `${folder} already has exactly these code repositories.`, 409)
+    const { record } = await openRound(folder)
+    await serial(async () => {
+      const agents = join(record.workspace, 'AGENTS.md')
+      const source = await readFile(agents, 'utf8').catch(() => '')
+      const next = setRegistryRepos(source, folder, repos)
+      // Not registered yet (a hub without a registry, or a wiki found by its SCHEMA.md): register it.
+        ?? addRegistryRow(seedRegistry(source, (await projectsIn(record.workspace, needTeam(await load()))).filter(project => project.folder !== folder)), { project: record.wikiName, bundle: folder, repos })
+      await writeFile(agents, next)
+    })
+    return { record, repos, added, removed }
   }
 
   let reviewerCache: { key: string, id: string } | undefined
@@ -1693,15 +1857,10 @@ export function openTeam(options: TeamOptions): Team {
       const agents = join(record.workspace, 'AGENTS.md')
       const before = await readFile(agents, 'utf8').catch(() => '')
       const clean = (value: string | undefined): string | undefined => (value === undefined || value.trim() === '' ? undefined : value.trim().slice(0, 300))
-      const repo = clean(request.repo)
+      const repos = cleanRepos(request.repos ?? [])
       const owner = clean(request.owner)
       const summary = clean(request.summary)
-      // The first registry lists the bundles the repository already has, or they would drop out of the list.
-      let source = before
-      if (parseRegistry(before) === undefined) {
-        for (const project of projects) source = addRegistryRow(source, { project: project.name, bundle: project.folder })
-      }
-      await writeFile(agents, addRegistryRow(source, { project: name, bundle: folder, ...repo === undefined ? {} : { repo }, ...owner === undefined ? {} : { owner }, ...summary === undefined ? {} : { summary } }))
+      await writeFile(agents, addRegistryRow(seedRegistry(before, projects), { project: name, bundle: folder, ...repos.length === 0 ? {} : { repos }, ...owner === undefined ? {} : { owner }, ...summary === undefined ? {} : { summary } }))
       const entry = await options.library.put(entryFor(record))
       return { record, entry, workspace: record.workspace, created: true, skill, copied: schemaFrom, imported }
     })
@@ -2344,7 +2503,7 @@ export function openTeam(options: TeamOptions): Team {
         branch: baseOf(data),
         ...project.summary === undefined ? {} : { summary: project.summary },
         ...project.owner === undefined ? {} : { owner: project.owner },
-        ...project.repo === undefined ? {} : { repo: project.repo },
+        repos: await roundRepos(data, record),
       })
       // The project's published pages are regenerated as a whole: a page that is gone from the bundle goes from the wiki too.
       await rm(join(record.workspace, ...rendered.dir.split('/')), { recursive: true, force: true })
@@ -2391,7 +2550,7 @@ export function openTeam(options: TeamOptions): Team {
     return undefined
   }
 
-  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, draftPr, attach, publish, setupHub, initialize, sync, review, wikiAt, discard, reset: resetAll }
+  return { status, connect, refresh, wiki, pulls, create, maintain: openRound, changes, openPr, draftPr, attach, publish, setupHub, initialize, sync, setRepos, review, wikiAt, discard, reset: resetAll }
 }
 
 /**

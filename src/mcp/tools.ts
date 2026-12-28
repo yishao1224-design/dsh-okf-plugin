@@ -36,7 +36,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'list_projects',
     title: 'List wiki projects',
-    description: "List the team wiki's projects (from the hub's AGENTS.md registry) with their summary, owner, code repository and page counts. Start here to find which project a question belongs to.",
+    description: "List the team wiki's projects (from the hub's AGENTS.md registry) with their summary, owner, code repository (or repositories) and page counts. Start here to find which project a question belongs to.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'List wiki projects', ...READ_ONLY },
   },
@@ -222,7 +222,8 @@ function listProjects(wiki: Snapshot): ToolResult {
       bundle: project.bundle === '' ? '/' : `${project.bundle}/`,
       ...project.summary === undefined ? {} : { summary: project.summary },
       ...project.owner === undefined ? {} : { owner: project.owner },
-      ...project.repo === undefined ? {} : { repo: project.repo },
+      // One repository keeps the field clients already know.
+      ...project.repos === undefined ? {} : project.repos.length === 1 ? { repo: project.repos[0] } : { repos: project.repos },
       pages: pages.length,
       reviewed: pages.filter(page => page.review.state === 'reviewed').length,
       overdue: pages.filter(page => page.freshness === 'stale').length,

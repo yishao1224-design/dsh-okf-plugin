@@ -37,7 +37,7 @@ export interface Project {
   /** Hub-relative bundle folder, '' for a hub that is itself one bundle. */
   readonly bundle: string
   readonly root: string
-  readonly repo?: string
+  readonly repos?: readonly string[]
   readonly summary?: string
   readonly owner?: string
 }
@@ -103,7 +103,7 @@ export function findProjects(hub: string): Project[] {
   const registry = parseRegistry(read(join(hub, 'AGENTS.md')) ?? '')
   if (registry !== undefined && registry.entries.length > 0) {
     return registry.entries
-      .map(entry => ({ name: entry.project, bundle: entry.bundle, root: resolve(hub, entry.bundle), ...entry.repo === undefined ? {} : { repo: entry.repo }, ...entry.summary === undefined ? {} : { summary: entry.summary }, ...entry.owner === undefined ? {} : { owner: entry.owner } }))
+      .map(entry => ({ name: entry.project, bundle: entry.bundle, root: resolve(hub, entry.bundle), ...entry.repos === undefined ? {} : { repos: entry.repos }, ...entry.summary === undefined ? {} : { summary: entry.summary }, ...entry.owner === undefined ? {} : { owner: entry.owner } }))
       .filter(project => inside(project.root, hub) && existsSync(project.root))
   }
   if (existsSync(join(hub, 'SCHEMA.md'))) return [{ name: projectTitle(hub) ?? hub.split(sep).filter(Boolean).at(-1) ?? 'wiki', bundle: '', root: hub }]
