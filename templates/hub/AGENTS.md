@@ -110,6 +110,7 @@ older than its `generated.at`. Anything else is unverified, however good it look
 ## Project registry
 
 One row per project. Agents read this table to find a project's OKF bundle in this repository.
+A project with several code repositories lists them in its Repo cell, separated by `<br>`.
 
 | Project | Repo | Summary | Owner | Bundle |
 |---|---|---|---|---|

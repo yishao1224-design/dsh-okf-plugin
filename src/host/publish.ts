@@ -27,7 +27,7 @@ import { posix } from 'node:path'
 import { reviewState, sourceEntries, splitPage } from './review.ts'
 import { pageStage } from './stage.ts'
 import { parsePage, text as metaText } from './frontmatter.ts'
-import { fileUrl, fixSourceLink, isAzureWeb } from '../shared/gitweb.ts'
+import { fileUrl, fixSourceLink, isAzureWeb, repoLabel } from '../shared/gitweb.ts'
 
 /** A file of the bundle. */
 export interface BundleFile {
@@ -47,7 +47,20 @@ export interface PublishProject {
   readonly branch: string
   readonly summary?: string
   readonly owner?: string
-  readonly repo?: string
+  readonly repos?: readonly string[]
+}
+
+/**
+ * The landing page's mention of the project's code.
+ * @param repos - the code repositories.
+ * @returns the text, or undefined without one.
+ */
+function codeLine(repos: readonly string[]): string | undefined {
+  const web = (repo: string): boolean => /^https?:\/\//.test(repo)
+  const [only] = repos
+  if (only === undefined) return undefined
+  if (repos.length === 1) return web(only) ? `[Code repository](${only})` : `Code: ${only}`
+  return `Code repositories: ${repos.map(repo => (web(repo) ? `[${repoLabel(repo)}](${repo})` : repo)).join(', ')}`
 }
 
 /** One rendered page. */
@@ -267,7 +280,7 @@ export function renderBundle(files: readonly BundleFile[], project: PublishProje
   const index = files.find(file => file.path === 'index.md')
   const about = [
     project.summary,
-    [project.owner === undefined ? undefined : `Owner: ${project.owner}`, project.repo === undefined ? undefined : /^https?:\/\//.test(project.repo) ? `[Code repository](${project.repo})` : `Code: ${project.repo}`].filter(Boolean).join(' · '),
+    [project.owner === undefined ? undefined : `Owner: ${project.owner}`, codeLine(project.repos ?? [])].filter(Boolean).join(' · '),
   ].filter(text => text !== undefined && text !== '')
   let landing = `# ${project.name}\n\n${about.map(line => `${line ?? ''}\n\n`).join('')}> Published from the OKF bundle \`${project.folder === '' ? '/' : `${project.folder}/`}\` in [the team wiki hub](${project.hubWeb}). Pages marked **Unreviewed** were written by an agent and not yet checked by a person.\n`
   if (index !== undefined) {

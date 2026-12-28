@@ -30,7 +30,7 @@
     "sync-skills": "node scripts/sync-skills.mjs",
     "okf": "node lib/okf.js",
     "wiki-mcp": "node lib/wiki-mcp.js",
-    "smoke": "node scripts/smoke.mjs && node scripts/okf-smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/ado-smoke.mjs && node scripts/mcp-smoke.mjs"
+    "smoke": "node scripts/smoke.mjs && node scripts/okf-smoke.mjs && node scripts/team-smoke.mjs && node scripts/hub-smoke.mjs && node scripts/repos-smoke.mjs && node scripts/ado-smoke.mjs && node scripts/mcp-smoke.mjs"
   },
   "dsh": {
     "bundle": {

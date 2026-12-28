@@ -11,9 +11,12 @@
  * still read and is dropped the next time a sync records a commit; wikis
  * with neither fall back to the commit their pages' `sources` cite most
  * often (`…/blob/<sha>/…`, or Azure DevOps' `…&version=GC<sha>`).
+ *
+ * A project may have several code repositories. Each has its own sync entries
+ * (the entry names the repository), so each is compared from its own commit.
  */
 
-import { linkedCommits } from '../shared/gitweb.ts'
+import { linkedCommits, mentionsRepo, repoKey, repoLabel } from '../shared/gitweb.ts'
 import { splitPage } from './review.ts'
 
 /** A changed file between two commits, from `git diff --name-status`. */
@@ -79,12 +82,41 @@ export function frontmatterOf(source: string): string {
 }
 
 /**
- * The `code_commit` the newest sync entry of a log records.
- * @param log - log.md (or a rotated archive log), newest first.
- * @returns the commit, or undefined when no entry records one.
+ * The commit a wiki's logs record for one of its code repositories: the
+ * newest sync entry naming it. For the project's first repository, an entry
+ * naming none, or one the project no longer lists (its URL changed), counts
+ * when nothing names it.
+ * @param logs - log.md, then the rotated archive logs, each newest first.
+ * @param repos - the project's repositories.
+ * @param repo - the one asked about.
+ * @returns the commit, and whether an entry names this repository; undefined when none is recorded.
  */
-export function logCommit(log: string): string | undefined {
-  return /`code_commit:\s*([0-9a-f]{7,40})`/.exec(log)?.[1]
+export function logCommit(logs: readonly string[], repos: readonly string[], repo: string): { readonly commit: string, readonly named: boolean } | undefined {
+  const key = repoKey(repo)
+  const known = new Set(repos.map(repoKey))
+  let fallback: string | undefined
+  for (const line of logs.flatMap(log => log.split(/\r?\n/))) {
+    const commit = /`code_commit:\s*([0-9a-f]{7,40})`/.exec(line)?.[1]
+    if (commit === undefined) continue
+    const name = /\breflects (\S+) at `code_commit:/.exec(line)?.[1]
+    if (name !== undefined && repoKey(name) === key) return { commit, named: true }
+    if (name === undefined || !known.has(repoKey(name))) fallback ??= commit
+  }
+  return fallback === undefined || repoKey(repos[0] ?? '') !== key ? undefined : { commit: fallback, named: false }
+}
+
+/**
+ * The frontmatter lines that can be about one of a project's repositories, so
+ * that the same path or a commit in another one is not mistaken for it.
+ * @param frontmatter - a page's frontmatter text.
+ * @param repos - the project's repositories.
+ * @param repo - the one asked about.
+ * @returns the text without the lines that link to the project's other repositories.
+ */
+export function linesAbout(frontmatter: string, repos: readonly string[], repo: string): string {
+  const others = repos.filter(other => repoKey(other) !== repoKey(repo))
+  if (others.length === 0) return frontmatter
+  return frontmatter.split('\n').filter(line => mentionsRepo(line, repo) || !others.some(other => mentionsRepo(line, other))).join('\n')
 }
 
 /**
@@ -217,20 +249,27 @@ export function skillPreamble(folder: string): string {
   return `Use the official \`okf-generate\` skill for this (load it first): write and change every page of \`${folder}/\` the way it says (OKF v0.3). On top of it, follow the hub's AGENTS.md (its writing, review and curation rules) and \`${folder}/SCHEMA.md\` (page types, tags, review cycle). Every page's \`type\` comes from SCHEMA.md's Type registry, spelled as listed: never make up a type (okf-generate's example types do not apply); when none fits, ask me, and add one to the registry only after I agree.`
 }
 
-/** What {@link syncPrompt} needs. */
-export interface SyncTask {
-  readonly wikiName: string
-  readonly folder: string
+/** One code repository in a sync task. */
+export interface SyncTaskRepo {
   readonly url: string
   /** The code checkout, workspace-relative, e.g. `.code/payments`. */
   readonly code: string
-  readonly from: string
+  /** The commit the wiki reflected; undefined for a repository the wiki has not read yet. */
+  readonly from?: string
   readonly to: string
   readonly commits: readonly string[]
   readonly changes: readonly CodeChange[]
   readonly affected: readonly AffectedPage[]
   /** `<web>/blob/<to>/<path>` (Azure DevOps: `<web>?path=/<path>&version=GC<to>`), for re-pinned sources. */
   readonly resource: string
+}
+
+/** What {@link syncPrompt} needs. */
+export interface SyncTask {
+  readonly wikiName: string
+  readonly folder: string
+  /** Every code repository of the project, also those without changes. */
+  readonly repos: readonly SyncTaskRepo[]
   readonly agent: string
   readonly date: string
 }
@@ -249,32 +288,62 @@ export function syncPrompt(task: SyncTask): string {
     ...items.length > LIST_CAP ? [`- … and ${String(items.length - LIST_CAP)} more`] : [],
   ]
   const label: Record<string, string> = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'type changed' }
+  const several = task.repos.length > 1
+  const fresh = (repo: SyncTaskRepo): boolean => repo.from === undefined
+  const moved = (repo: SyncTaskRepo): boolean => repo.from !== undefined && repo.from !== repo.to
+  const touched = task.repos.filter(repo => fresh(repo) || moved(repo))
+  /** What changed in one repository. */
+  const changesIn = (repo: SyncTaskRepo, from: string): string[] => [
+    `The code is checked out read-only at \`${repo.code}/\`, at ${short(repo.to)}. See a change with \`git -C ${repo.code} diff ${short(from)} ${short(repo.to)} -- <path>\`, and the history with \`git -C ${repo.code} log ${short(from)}..${short(repo.to)}\`.`,
+    '',
+    `Commits (${String(repo.commits.length)}):`,
+    ...list(repo.commits, commit => `- ${commit}`),
+    '',
+    `Changed files (${String(repo.changes.length)}):`,
+    ...list(repo.changes, change => `- ${label[change.status] ?? change.status}: ${change.path}${change.from === undefined ? '' : ` (from ${change.from})`}`),
+    '',
+    repo.affected.length === 0
+      ? 'No page cites these files in its `sources`, so find the pages they affect by reading the wiki (start from index.md).'
+      : `Pages that cite changed files (start here, but other pages may be affected too):`,
+    ...list(repo.affected, page => `- ${page.path}: ${page.cites.join(', ')}`),
+    '',
+  ]
+  const only = task.repos[0]
+  const lead = !several && only?.from !== undefined
+    ? [
+        `Update the ${task.wikiName} project wiki (the OKF bundle \`${task.folder}/\`) for the code changes in ${only.url} from ${short(only.from)} to ${short(only.to)}.`,
+        '',
+        ...changesIn(only, only.from),
+      ]
+    : [
+        `Update the ${task.wikiName} project wiki (the OKF bundle \`${task.folder}/\`) for its code. The project's code is in ${String(task.repos.length)} repositories, each checked out read-only:`,
+        ...task.repos.map(repo => `- ${repo.url} at \`${repo.code}/\`: ${repo.from === undefined ? `not read into this wiki yet, now at ${short(repo.to)}` : moved(repo) ? `changed from ${short(repo.from)} to ${short(repo.to)}` : `no changes since ${short(repo.to)}`}`),
+        '',
+        ...touched.flatMap(repo => repo.from === undefined
+          ? [
+              `## ${repoLabel(repo.url)} (read through)`,
+              '',
+              `The wiki records no commit of this repository to compare with, so read \`${repo.code}/\` through (at ${short(repo.to)}): the directory tree, README, build files, configuration and entry points first, then the main modules in full. Write the pages it needs and the wiki does not have yet (its job, main modules, data, how to build, run and test it), and update the existing overview and architecture pages to say how it works with the project's other repositories.`,
+              '',
+            ]
+          : [`## ${repoLabel(repo.url)}`, '', ...changesIn(repo, repo.from)]),
+      ]
   return [
     skillPreamble(task.folder),
     '',
-    `Update the ${task.wikiName} project wiki (the OKF bundle \`${task.folder}/\`) for the code changes in ${task.url} from ${short(task.from)} to ${short(task.to)}.`,
-    '',
-    `The code is checked out read-only at \`${task.code}/\`, at ${short(task.to)}. See a change with \`git -C ${task.code} diff ${short(task.from)} ${short(task.to)} -- <path>\`, and the history with \`git -C ${task.code} log ${short(task.from)}..${short(task.to)}\`.`,
-    '',
-    `Commits (${String(task.commits.length)}):`,
-    ...list(task.commits, commit => `- ${commit}`),
-    '',
-    `Changed files (${String(task.changes.length)}):`,
-    ...list(task.changes, change => `- ${label[change.status] ?? change.status}: ${change.path}${change.from === undefined ? '' : ` (from ${change.from})`}`),
-    '',
-    task.affected.length === 0
-      ? 'No page cites these files in its `sources`, so find the pages they affect by reading the wiki (start from index.md).'
-      : `Pages that cite changed files (start here, but other pages may be affected too):`,
-    ...list(task.affected, page => `- ${page.path}: ${page.cites.join(', ')}`),
-    '',
+    ...lead,
     'Then:',
     `- Update every page whose content no longer matches the code. Write as an unreviewed draft (status: draft, updated: ${task.date}, generated: { by: "${task.agent}", at: "<now as an RFC 3339 date-time>" }); never mark your own changes reviewed.`,
-    `- Re-point the \`sources\` you re-read at the new commit (resource: ${task.resource}).`,
+    ...several
+      ? ['- Cite each file by its URL in its own repository, and re-point the `sources` you re-read at the new commit:', ...touched.map(repo => `  - ${repoLabel(repo.url)}: resource: ${repo.resource}`)]
+      : [`- Re-point the \`sources\` you re-read at the new commit (resource: ${only?.resource ?? ''}).`],
     '- Add a page for a new module or concept no page covers, at the root or in the folder SCHEMA.md lists for that area (propose a new folder in SCHEMA.md rather than making one up). For something removed, mark its page deprecated with a `## Deprecation` section (or `superseded_by` when another page replaces it); do not delete it.',
     '- Skip changes that do not change what the wiki says (tests, formatting, refactors with the same behaviour).',
     `- Never copy a source into the wiki (no capture pages, nothing new under \`${task.folder}/sources/\`): cite it by its URL at the new commit.`,
     `- Add a log entry, run \`node scripts/okf.js links --bundle ${task.folder}\`, \`index\` and \`lint\`, and fix what lint reports.`,
-    `- log.md already has a **Sync** entry recording \`code_commit: ${task.to}\`; keep it, and add your own entry for the pages you changed.`,
+    several
+      ? `- log.md already has a **Sync** entry for each of these repositories (${touched.map(repo => `${repoLabel(repo.url)} at \`code_commit: ${repo.to}\``).join(', ')}); keep them, and add your own entry for the pages you changed.`
+      : `- log.md already has a **Sync** entry recording \`code_commit: ${only?.to ?? ''}\`; keep it, and add your own entry for the pages you changed.`,
     '',
     'Never edit anything under `.code/`. When you are done, give me a short summary of what you changed and what you were unsure about; I will press Open pull request.',
   ].join('\n')

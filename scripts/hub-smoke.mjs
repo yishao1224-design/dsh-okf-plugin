@@ -201,7 +201,7 @@ let status = must(await api('/api/okf/team/connect', { method: 'POST', body: { u
 check(status.team.provider === 'github' && status.team.root === '' && status.hasToken === true, `GHE remote is GitHub: ${JSON.stringify(status.team)}`)
 const [payments, ledger] = status.wikis
 check(status.wikis.length === 2 && payments?.folder === 'payments' && payments.name === 'Payments' && payments.registered === true, `registry projects: ${JSON.stringify(status.wikis)}`)
-check(payments?.summary === 'Card and wallet payments' && payments.owner === '@alice' && payments.repo === 'https://github.acme.com/pay/payments-service' && payments.missing !== true, `registry columns: ${JSON.stringify(payments)}`)
+check(payments?.summary === 'Card and wallet payments' && payments.owner === '@alice' && payments.repos?.join() === 'https://github.acme.com/pay/payments-service' && payments.missing !== true, `registry columns: ${JSON.stringify(payments)}`)
 check(payments?.published?.path === 'published/Projects/Payments' && /^\d{4}-\d{2}-\d{2}$/.test(payments.published.updated ?? ''), `publish status: ${JSON.stringify(payments?.published)}`)
 check(ledger?.folder === 'ledger' && ledger.missing === true && ledger.published === undefined, `registered but missing: ${JSON.stringify(ledger)}`)
 check(!status.wikis.some(wiki => wiki.folder === 'published' || wiki.folder === 'scripts'), 'published/ and scripts/ are not projects')
@@ -273,19 +273,20 @@ check(published.unchanged === true && published.pr === undefined, `publishing an
 // ── Initialize from code: a read-only checkout in .code/, outside every pull request ──
 // The one button: Sync from code on a wiki never synced reads the code through, as Initialize does.
 const init = must(await api('/api/okf/team/sync', { method: 'POST', body: { folder: 'payments' } }), 'first sync')
-check(init.sync?.fallback === true && init.sync.to === init.initialize?.commit, `the first sync is a read-through: ${JSON.stringify(init.sync)}`)
-check(init.record.id === record.id && init.initialize?.code === '.code/payments' && init.initialize.repo === 'https://github.acme.com/pay/payments-service' && /^[0-9a-f]{40}$/.test(init.initialize.commit), `initialize: ${JSON.stringify(init.initialize ?? init)}`)
+const initCode = init.initialize?.checkouts[0]
+check(init.sync?.fallback === true && init.sync.repos.length === 1 && init.sync.repos[0].to === initCode?.commit, `the first sync is a read-through: ${JSON.stringify(init.sync)}`)
+check(init.record.id === record.id && initCode?.code === '.code/payments' && initCode.repo === 'https://github.acme.com/pay/payments-service' && /^[0-9a-f]{40}$/.test(initCode.commit), `initialize: ${JSON.stringify(init.initialize ?? init)}`)
 check(existsSync(join(ws, '.code', 'payments', 'src', 'main.ts')) && /^\/\.code\/$/m.test(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')) && !git(ws, 'status', '--porcelain').includes('.code'), 'the code is checked out and ignored')
 const prompt = init.initialize?.prompt ?? ''
 check(prompt.startsWith('Use the official `okf-generate` skill') && prompt.includes("hub's AGENTS.md"), `the Initialize task names the skill and the rules: ${prompt.slice(0, 300)}`)
-check(prompt.includes('`.code/payments/`') && prompt.includes('`payments/`') && prompt.includes('status: draft') && !prompt.includes('lifecycle') && prompt.includes('generated: { by: "dsh/smoke"') && prompt.includes('footnote') && prompt.includes(`https://github.acme.com/pay/payments-service/blob/${init.initialize?.commit ?? ''}/<path>`) && prompt.includes('Never edit anything under `.code/`'), `prompt: ${prompt}`)
+check(prompt.includes('`.code/payments/`') && prompt.includes('`payments/`') && prompt.includes('status: draft') && !prompt.includes('lifecycle') && prompt.includes('generated: { by: "dsh/smoke"') && prompt.includes('footnote') && prompt.includes(`https://github.acme.com/pay/payments-service/blob/${initCode?.commit ?? ''}/<path>`) && prompt.includes('Never edit anything under `.code/`'), `prompt: ${prompt}`)
 const newestSync = text => /`code_commit:\s*([0-9a-f]{7,40})`/.exec(text)?.[1]
 let paymentsLog = readFileSync(join(ws, 'payments', 'log.md'), 'utf8')
-check(newestSync(paymentsLog) === init.initialize?.commit && paymentsLog.includes(`## ${today}\n* **Sync**: the wiki reflects https://github.acme.com/pay/payments-service at \`code_commit: ${init.initialize?.commit ?? '?'}\` (first read-through).`), `Initialize records the code commit in log.md: ${paymentsLog.slice(0, 400)}`)
+check(newestSync(paymentsLog) === initCode?.commit && paymentsLog.includes(`## ${today}\n* **Sync**: the wiki reflects https://github.acme.com/pay/payments-service at \`code_commit: ${initCode?.commit ?? '?'}\` (first read-through).`), `Initialize records the code commit in log.md: ${paymentsLog.slice(0, 400)}`)
 check(!readFileSync(join(ws, 'payments', 'SCHEMA.md'), 'utf8').includes('code_commit'), 'SCHEMA.md stays out of it')
 writeFileSync(join(ws, 'payments', 'concepts', 'overview.md'), [
   '---', 'type: Concept', 'title: Overview', 'description: What payments-service does.', 'status: draft', 'lifecycle: draft', 'tags: [core, needs-review]', 'updated: 2026-11-20',
-  'sources:', `  - id: main`, `    resource: https://github.acme.com/pay/payments-service/blob/${init.initialize?.commit ?? ''}/src/main.ts`, '---', '', '# Overview', '', 'It pays.', '',
+  'sources:', `  - id: main`, `    resource: https://github.acme.com/pay/payments-service/blob/${initCode?.commit ?? ''}/src/main.ts`, '---', '', '# Overview', '', 'It pays.', '',
 ].join('\n'))
 pr = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: record.id } }), 'open-pr after initialize')
 check(!pr.files.some(path => path.startsWith('.code/')) && !pr.notes.some(note => note.includes('.code')), `the checkout stays out of the pull request: ${pr.files.join(', ')} | ${pr.notes.join(' | ')}`)
@@ -295,7 +296,7 @@ answer: {
 }
 
 // ── Sync from code: Refresh notices new code commits; Sync diffs them and names the pages that cite them ──
-const codeBefore = init.initialize?.commit ?? ''
+const codeBefore = initCode?.commit ?? ''
 // Land the round's content on main as a squash would (a new commit, not the
 // branch itself), so the round stays open: a branch that is an ancestor of main
 // counts as merged and closes the round.
@@ -303,10 +304,10 @@ const squashed = git(origin, 'commit-tree', `refs/heads/${record.branch}^{tree}`
 git(origin, 'update-ref', 'refs/heads/main', squashed)
 status = must(await api('/api/okf/team/refresh', { method: 'POST', body: {} }), 'refresh with code check')
 check(status.maintains.some(item => item.id === record.id), `a squash-merged look-alike leaves the round open: ${JSON.stringify(status.maintains.map(item => item.id))}`)
-let paymentsCode = status.wikis.find(wiki => wiki.folder === 'payments')?.code
+let paymentsCode = status.wikis.find(wiki => wiki.folder === 'payments')?.code?.[0]
 check(paymentsCode?.recorded === codeBefore && paymentsCode.head === codeBefore && paymentsCode.behind === undefined, `code in step: ${JSON.stringify(paymentsCode)}`)
 const upToDate = must(await api('/api/okf/team/sync', { method: 'POST', body: { folder: 'payments' } }), 'sync up to date')
-check(upToDate.upToDate === true && upToDate.commit === codeBefore, `nothing new to sync: ${JSON.stringify(upToDate)}`)
+check(upToDate.upToDate === true && upToDate.repos[0]?.to === codeBefore, `nothing new to sync: ${JSON.stringify(upToDate)}`)
 writeFileSync(join(codeSeed, 'src', 'main.ts'), 'export function pay(amount: number): void {}\n')
 writeFileSync(join(codeSeed, 'src', 'refund.ts'), 'export function refund(): void {}\n')
 git(codeSeed, 'add', '-A')
@@ -314,7 +315,7 @@ git(codeSeed, 'commit', '-qm', 'Pay an amount; add refunds')
 git(codeSeed, 'push', '-q', codeOrigin, 'HEAD:main')
 const codeAfter = git(codeSeed, 'rev-parse', 'HEAD')
 status = must(await api('/api/okf/team/refresh', { method: 'POST', body: {} }), 'refresh after a code commit')
-paymentsCode = status.wikis.find(wiki => wiki.folder === 'payments')?.code
+paymentsCode = status.wikis.find(wiki => wiki.folder === 'payments')?.code?.[0]
 check(paymentsCode?.behind === true && paymentsCode.head === codeAfter && paymentsCode.recorded === codeBefore, `code updated: ${JSON.stringify(paymentsCode)}`)
 check(status.wikis.find(wiki => wiki.folder === 'ledger')?.code === undefined, 'a project without a repository has no code state')
 // A page an earlier Initialize wrote with a GitHub-shaped Azure DevOps link (a 404 there): Sync rewrites it.
@@ -324,7 +325,7 @@ writeFileSync(join(ws, 'payments', 'concepts', 'legacy.md'), [
   'sources:', '  - id: legacy', `    resource: ${brokenAdo}`, '---', '', '# Legacy', '', `See [main.py](${brokenAdo}#L3-L9).`, '',
 ].join('\n'))
 const synced = must(await api('/api/okf/team/sync', { method: 'POST', body: { folder: 'payments' } }), 'sync')
-check(synced.record?.id === record.id && synced.sync?.from === codeBefore && synced.sync.to === codeAfter && synced.sync.files === 2 && synced.sync.pages === 1, `sync: ${JSON.stringify(synced.sync)}`)
+check(synced.record?.id === record.id && synced.sync?.repos[0]?.from === codeBefore && synced.sync.repos[0].to === codeAfter && synced.sync.files === 2 && synced.sync.pages === 1, `sync: ${JSON.stringify(synced.sync)}`)
 const syncTask = synced.initialize?.prompt ?? ''
 check(syncTask.startsWith('Use the official `okf-generate` skill') && syncTask.includes('at: "<now as an RFC 3339 date-time>"'), `the sync task names the skill: ${syncTask.slice(0, 300)}`)
 check(syncTask.includes('- concepts/overview.md: src/main.ts') && syncTask.includes('- modified: src/main.ts') && syncTask.includes('- added: src/refund.ts') && syncTask.includes('Pay an amount; add refunds') && syncTask.includes(`blob/${codeAfter}/<path>`), `sync task: ${syncTask}`)
@@ -352,7 +353,7 @@ check([...tools.keys()].join(',') === 'wiki_sync_from_code,wiki_open_pr,wiki_pr_
 let toolCall = await callTool('wiki_sync_from_code', { folder: 'nope' })
 check(toolCall.error?.message.includes('Project wikis: payments'), `an unknown wiki is refused with the choices: ${toolCall.error?.message}`)
 toolCall = await callTool('wiki_sync_from_code', {}, join(ws, 'payments'))
-check(toolCall.value?.status === 'up-to-date' && toolCall.value.folder === 'payments' && toolCall.value.commit === codeAfter && toolCall.text.includes('Nothing to do'), `tool: nothing new: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
+check(toolCall.value?.status === 'up-to-date' && toolCall.value.folder === 'payments' && toolCall.value.repos[0]?.to === codeAfter && toolCall.text.includes('Nothing to do'), `tool: nothing new: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
 writeFileSync(join(codeSeed, 'src', 'main.ts'), 'export function pay(amount: number, currency: string): void {}\n')
 git(codeSeed, 'commit', '-qam', 'Pay in a currency')
 git(codeSeed, 'push', '-q', codeOrigin, 'HEAD:main')
@@ -362,7 +363,7 @@ writeFileSync(join(ws, 'payments', 'log.md'), readFileSync(join(ws, 'payments', 
 const legacySchema = readFileSync(join(ws, 'payments', 'SCHEMA.md'), 'utf8').replace(/^---\n/, `---\ncode_commit: ${codeAfter}\ncode_synced: 2026-11-20\n`)
 writeFileSync(join(ws, 'payments', 'SCHEMA.md'), legacySchema)
 toolCall = await callTool('wiki_sync_from_code', {}, ws)
-check(toolCall.value?.status === 'task' && toolCall.value.folder === 'payments' && toolCall.value.workspace === ws && toolCall.value.from === codeAfter && toolCall.value.to === codeThird && toolCall.value.files === 1 && toolCall.value.pages === 1 && toolCall.value.readThrough === false, `tool: sync task: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
+check(toolCall.value?.status === 'task' && toolCall.value.folder === 'payments' && toolCall.value.workspace === ws && toolCall.value.repos[0]?.from === codeAfter && toolCall.value.repos[0].to === codeThird && toolCall.value.files === 1 && toolCall.value.pages === 1 && toolCall.value.readThrough === false, `tool: sync task: ${JSON.stringify(toolCall.value ?? toolCall.error?.message)}`)
 check(toolCall.value?.task.includes('- modified: src/main.ts') && toolCall.text.includes('Pay in a currency') && toolCall.text.includes('call wiki_open_pr with folder "payments"'), `tool: the task text: ${toolCall.text}`)
 writeFileSync(join(ws, 'payments', 'concepts', 'overview.md'), readFileSync(join(ws, 'payments', 'concepts', 'overview.md'), 'utf8') + 'It pays in a currency.\n')
 const pullsBefore = pulls.length
@@ -501,7 +502,7 @@ const preview = must(await api('/api/okf/team/attach', { method: 'POST', body: {
 check(preview.entry.id === 'team-main-payments' && preview.entry.teamWiki === 'payments' && preview.entry.id !== record.entryId, `preview entry stays apart from the workspace entry: ${JSON.stringify(preview.entry)}`)
 
 // ── New project wiki: a bundle at the root plus a registry row, one PR ──
-const created = await createWiki({ name: 'Settlement', template: 'copy:payments', repo: 'https://github.acme.com/pay/settlement', owner: '@carol', summary: 'Daily settlement | batches', initialize: true }, 'create')
+const created = await createWiki({ name: 'Settlement', template: 'copy:payments', repos: ['https://github.acme.com/pay/settlement'], owner: '@carol', summary: 'Daily settlement | batches', initialize: true }, 'create')
 check(created.initialize === undefined && typeof created.initializeError === 'string', `an unreachable code repository does not stop New project wiki: ${created.initializeError}`)
 const nws = created.workspace
 check(created.record.wiki === 'settlement' && created.entry.root === join(nws, 'settlement'), `create: ${JSON.stringify(created.record)}`)
