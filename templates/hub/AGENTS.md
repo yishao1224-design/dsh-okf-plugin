@@ -19,9 +19,8 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
    before proposing a change, and add a `log` entry per change.
    `--official` adds the official validator, which needs Python 3.9+ and PyYAML.
-5. Propose changes as a pull request that touches one project only.
-   A pull request that only adds or edits unreviewed pages may merge automatically;
-   anything else waits for a person.
+5. Propose changes as a pull request that touches one project only, following
+   *Pull request rules* below. Never push to the base branch.
 6. `published/Projects/` is generated (the Publish button in DSH's Team Wiki page)
    and synced to the Azure DevOps wiki after merge. Do not edit it by hand.
 7. `scripts/okf.js`, `skills/`, `.github/wiki/` and this section of AGENTS.md (everything
@@ -106,6 +105,43 @@ older than its `generated.at`. Anything else is unverified, however good it look
   history: never edit them.
 - Delete a file only when it is unreferenced and a person asked for it.
 - Every curation step is a `log` entry naming the pages involved.
+
+## Pull request rules
+
+In a DSH maintenance session, the plugin does all of this when the person presses
+Open pull request: do not commit or push yourself. Any other agent follows these steps.
+
+- **Branch.** Never commit or push to the base branch (usually `main`). Start each round of
+  changes from its latest commit, on a new branch:
+  - an existing project: `wiki/<folder>-<YYYYMMDDHHMM>-<4 random hex digits>`,
+    for example `wiki/payments-202612291430-a3f9`;
+  - a new project: `wiki/new-<folder>-<4 random hex digits>`.
+
+  Later edits go to the same branch while its pull request is open. Once it has merged or
+  closed, start a new branch. Do not push to a branch someone else is working on.
+- **Title.** One line, at most 120 characters, saying what changed:
+  - one page: `Add <page title>`, `Update <page title>` or `Remove <page title>`;
+  - several pages: `<Project>: <what changed>`, for example `Payments: adds 3 pages and updates 1 page`;
+  - a new project: `Add the <Project> project wiki`.
+- **Description.** Start with a short summary of what the pages now say and why, not just
+  which files changed. Then list the pages under **New pages**, **Updated pages** and
+  **Removed pages**, one line each: ``- <page title> — <description> (`<path in the bundle>`)``.
+  End with an **Auto-merge** section: either that the change is eligible, or that it needs a
+  person and why.
+- **Check who may merge it.** After committing, fetch the base branch and run
+  `node .github/wiki/check-pr.js origin/<base branch>`. It prints `eligible for auto-merge`,
+  or the reasons a person is needed; copy those into the description.
+  On GitHub, add the `wiki-auto-merge` label only when it says eligible and lint passes,
+  and remove the label if a later push changes that. CI checks again before merging.
+- **A person always merges** a pull request that does any of these:
+  - changes `AGENTS.md` (adding a project to the registry included) or anything under `published/`;
+  - changes a `SCHEMA.md`, an archived page, or a file already under `sources/`;
+  - edits a reviewed page, deletes a page, or records a human review;
+  - changes anything else outside the project's bundle, such as `scripts/`, `skills/` or `.github/`.
+
+  Only a pull request that just adds or edits unreviewed pages (with their `index.md` and
+  `log.md`, and new non-Markdown files under `sources/`) may merge automatically, where the
+  hub has that turned on. Never approve or merge your own pull request by hand.
 
 ## Project registry
 
