@@ -57,7 +57,6 @@ export interface Page {
   readonly review: ReviewState
   readonly freshness: 'fresh' | 'stale' | 'malformed'
   readonly staleAfter?: string
-  readonly updated?: string
   readonly body: string
   readonly source: string
   /** Bundle-relative paths this page links to (inside the bundle only). */
@@ -180,7 +179,6 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
   const tags = list(parsed.meta, 'tags')
   const stage = pageStage({ status, lifecycle, tags, path })
   const staleAfter = text(parsed.meta, 'stale_after')
-  const updated = text(parsed.meta, 'updated')
   const links = new Set<string>()
   const prose = parsed.body.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '')
   for (const match of prose.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
@@ -200,7 +198,6 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
     review: reviewState(source),
     freshness: freshness(staleAfter, now),
     ...staleAfter === undefined ? {} : { staleAfter },
-    ...updated === undefined ? {} : { updated },
     body: parsed.body,
     source,
     links: [...links],

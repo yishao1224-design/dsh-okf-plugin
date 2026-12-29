@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module, and to the hub rules in templates/hub/AGENTS.md, which travel with it: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.29'
+export const TOOLCHAIN_VERSION = '2026.12.29.1'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -615,7 +615,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       if (isQuery && !inQueries) warnings.push(`${r}: a Query page (saved answer) belongs in ${QUERY_DIR}/; move it with 'okf.js move ${relative(root, page.path).split(sep).join('/')} ${QUERY_DIR}/'`)
       if (!isQuery && inQueries) warnings.push(`${r}: only Query pages (saved answers) live in ${QUERY_DIR}/; this one is '${type}': move it to the root or a topic folder with 'okf.js move'`)
     }
-    for (const field of ['title', 'description', 'updated']) {
+    for (const field of ['title', 'description']) {
       if (text(page.meta, field) === undefined) warnings.push(`${r}: missing '${field}'`)
     }
     if (text(page.meta, 'review_after') !== undefined) warnings.push(`${r}: legacy 'review_after'; OKF names this field 'stale_after'`)
@@ -1115,16 +1115,14 @@ export function migrateBundle(root: string, options: { readonly dryRun?: boolean
  * The starter SCHEMA.md: the bundle's own conventions, layered on the OKF
  * v0.3 spec and the official okf-generate skill.
  * @param name - the knowledge base's display name.
- * @param date - today.
  * @returns the text.
  */
-export function schemaSeed(name: string, date: string): string {
+export function schemaSeed(name: string): string {
   return `---
 type: Schema
 title: ${JSON.stringify(`${name} — Schema & Conventions`)}
 description: Conventions for this OKF bundle — page types, folders, tags and team rules, layered on the OKF v0.3 spec.
 status: stable
-updated: ${date}
 ---
 
 # ${name} — Schema & Conventions
@@ -1175,6 +1173,7 @@ run \`index\`: each folder gets its own \`index.md\`.
 
 - **Drafts first.** A page an agent writes or changes is \`status: draft\`,
   with \`generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }\`.
+  \`generated.at\` is the page's date: write no \`created\` or \`updated\` key.
 - **Reviews are people.** A \`verified\` entry by \`human:<id>\` is written by
   the Team Wiki page's *Mark reviewed*, or by an agent only when that person
   confirmed the content and gave their id. A review counts only while it is
@@ -1308,7 +1307,7 @@ export function initBundle(root: string, options: { readonly name: string, reado
     }
   }
   if (!existsSync(join(root, 'SCHEMA.md'))) {
-    write(join(root, 'SCHEMA.md'), schemaSeed(options.name, date))
+    write(join(root, 'SCHEMA.md'), schemaSeed(options.name))
     made.push('SCHEMA.md')
   }
   if (!existsSync(join(root, 'log.md'))) {

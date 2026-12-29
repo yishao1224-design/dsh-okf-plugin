@@ -40,7 +40,6 @@ writeFileSync(join(hub, 'search-svc', 'ranking.md'), [
   'title: 检索排序',
   'description: 搜索服务如何给结果排序',
   'status: stable',
-  'updated: 2026-12-01',
   'stale_after: 2099-01-01',
   'tags: [search]',
   'generated:',
@@ -160,6 +159,7 @@ check(bad.isError === true && /no project/.test(bad.content[0].text), 'unknown p
 const page = await tool('read_page', { project: 'Search', path: 'ranking.md' })
 check(page.structuredContent.kind === 'page' && page.structuredContent.title === '检索排序', 'read_page finds a page without a leading slash')
 check(page.content[0].text.includes('结果先按 BM25 打分') && page.content[0].text.includes('Trust: reviewed by alice'), 'read_page text has body and trust')
+check(page.structuredContent.generated_at === '2026-12-01T00:00:00Z', `read_page dates the page by generated.at: ${JSON.stringify(page.structuredContent)}`)
 check(JSON.stringify(page.structuredContent.links) === '["/draft.md"]' && JSON.stringify(page.structuredContent.backlinks) === '["/draft.md"]', `links: ${JSON.stringify(page.structuredContent)}`)
 const index = await tool('read_page', { project: 'search-svc', path: '/index.md' })
 check(index.structuredContent.kind === 'file' && index.content[0].text.startsWith('# Search service'), 'read_page reads index.md')

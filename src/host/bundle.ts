@@ -11,7 +11,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { list, parsePage, text } from './frontmatter.ts'
 import { pageStage } from './stage.ts'
-import { sourceEntries } from './review.ts'
+import { reviewState, sourceEntries } from './review.ts'
 import type { BundleSummary, LibraryEntry, PageContent, PageSummary } from '../types/okf.ts'
 
 /** Files OKF reserves; they need no `type`. */
@@ -156,7 +156,7 @@ export async function summarize(entry: LibraryEntry): Promise<BundleSummary> {
       if (state !== undefined) states[state] = (states[state] ?? 0) + 1
     }
     const description = text(meta, 'description')
-    const updated = text(meta, 'updated')
+    const { generatedAt } = reviewState(source)
     pages.push({
       path,
       title: text(meta, 'title') ?? firstHeading(body) ?? name.replace(/\.md$/i, ''),
@@ -164,7 +164,7 @@ export async function summarize(entry: LibraryEntry): Promise<BundleSummary> {
       ...description === undefined ? {} : { description },
       ...status === undefined ? {} : { status },
       ...stage === undefined ? {} : { stage },
-      ...updated === undefined ? {} : { updated },
+      ...generatedAt === undefined ? {} : { generatedAt },
       tags,
       reserved,
     })

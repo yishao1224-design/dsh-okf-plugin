@@ -59,12 +59,12 @@ try {
   mkdirSync(join(kb, 'sources'))
   writeFileSync(join(kb, 'sources', '2026-12-09-note.txt'), 'Widgets are blue.\n')
   writeFileSync(join(kb, 'widget.md'), [
-    '---', 'type: Concept', 'title: Widget', 'description: What a widget is.', 'status: stable', 'updated: 2026-12-09', 'stale_after: "2027-06-09"',
+    '---', 'type: Concept', 'title: Widget', 'description: What a widget is.', 'status: stable', 'stale_after: "2027-06-09"',
     'sources:', '  - id: note', '    resource: sources/2026-12-09-note.txt', `    sha256: ${createHash('sha256').update('Widgets are blue.\n').digest('hex')}`, '---', '', '# Widget', '',
     'Widgets are blue.[^note] See [[gadget]] and [the schema](SCHEMA.md).', '', '[^note]: The captured note.', '',
   ].join('\n'))
   writeFileSync(join(kb, 'gadget.md'), [
-    '---', 'type: Concept', 'title: Gadget', 'description: What a gadget is.', 'status: draft', 'updated: 2026-12-09', '---', '', '# Gadget', '', 'Goes with a [widget](widget.md).', '',
+    '---', 'type: Concept', 'title: Gadget', 'description: What a gadget is.', 'status: draft', '---', '', '# Gadget', '', 'Goes with a [widget](widget.md).', '',
   ].join('\n'))
   result = run(['links'], kb)
   check(result.status === 0 && result.out.includes('expanded 1'), `links ${result.out}`)
@@ -87,7 +87,7 @@ try {
   } else console.log('okf-smoke: python3 with PyYAML not found; official validator not exercised')
 
   // Orphans and dead ends: only links from page bodies count; index.md and log.md list everything.
-  writeFileSync(join(kb, 'lonely.md'), '---\ntype: Concept\ntitle: Lonely\ndescription: Links nowhere.\nstatus: stable\nupdated: 2026-12-09\nstale_after: "2027-06-09"\n---\n\n# Lonely\n\nNo links here.\n')
+  writeFileSync(join(kb, 'lonely.md'), '---\ntype: Concept\ntitle: Lonely\ndescription: Links nowhere.\nstatus: stable\nstale_after: "2027-06-09"\n---\n\n# Lonely\n\nNo links here.\n')
   run(['index'], kb)
   run(['log', 'Add: [Lonely](lonely.md)'], kb)
   result = run(['lint'], kb)
@@ -109,13 +109,13 @@ try {
   run(['index'], kb)
 
   // Saved answers live in queries/, and only they do.
-  writeFileSync(join(kb, 'why-widget.md'), '---\ntype: Query\ntitle: Why does the widget need a gadget?\ndescription: A saved answer.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Why does the widget need a gadget?\n\nSee [Widget](widget.md).\n')
+  writeFileSync(join(kb, 'why-widget.md'), '---\ntype: Query\ntitle: Why does the widget need a gadget?\ndescription: A saved answer.\nstatus: draft\n---\n\n# Why does the widget need a gadget?\n\nSee [Widget](widget.md).\n')
   run(['index'], kb)
   result = run(['lint'], kb)
   check(/WARN: \/why-widget\.md: a Query page \(saved answer\) belongs in queries\//.test(result.out), `a Query page outside queries/ is flagged: ${result.out}`)
   result = run(['move', 'why-widget.md', 'queries/'], kb)
   check(result.status === 0 && existsSync(join(kb, 'queries', 'why-widget.md')), `move into queries/ ${result.out}`)
-  writeFileSync(join(kb, 'queries', 'stray.md'), '---\ntype: Concept\ntitle: Stray\ndescription: Not an answer.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Stray\n')
+  writeFileSync(join(kb, 'queries', 'stray.md'), '---\ntype: Concept\ntitle: Stray\ndescription: Not an answer.\nstatus: draft\n---\n\n# Stray\n')
   run(['index'], kb)
   result = run(['lint'], kb)
   check(/WARN: \/queries\/stray\.md: only Query pages/.test(result.out) && !/why-widget\.md: a Query/.test(result.out) && !/not in SCHEMA\.md's Folders/.test(result.out), `queries/ is a fixed folder for Query pages only: ${result.out}`)
@@ -128,9 +128,9 @@ try {
 
   // Lint catches what the project rules forbid.
   writeFileSync(join(kb, 'bad.md'), [
-    '---', 'type: Concept', 'title: Bad', 'description: Broken.', 'status: active', 'lifecycle: active', 'updated: 2026-12-09', 'stale_after: someday', '---', '', '# Bad', '',
+    '---', 'type: Concept', 'title: Bad', 'description: Broken.', 'status: active', 'lifecycle: active', 'stale_after: someday', '---', '', '# Bad', '',
   ].join('\n'))
-  writeFileSync(join(kb, 'old.md'), '---\ntype: Concept\ntitle: Old\ndescription: Gone.\nstatus: deprecated\nupdated: 2026-12-09\n---\n\n# Old\n')
+  writeFileSync(join(kb, 'old.md'), '---\ntype: Concept\ntitle: Old\ndescription: Gone.\nstatus: deprecated\n---\n\n# Old\n')
   writeFileSync(join(kb, 'notes.md'), '# not a concept\n')
   result = run(['lint'], kb)
   check(result.status === 1, `lint fails on bad pages ${result.out}`)
@@ -148,8 +148,8 @@ try {
   writeFileSync(widget, readFileSync(widget, 'utf8').replace('stale_after: "2020-01-01"', 'stale_after: "2027-06-09"'))
 
   // Types come from SCHEMA.md's registry: a made-up one fails lint; a listed one passes.
-  writeFileSync(join(kb, 'invented.md'), '---\ntype: Design Doc\ntitle: Invented\ndescription: A made-up type.\nstatus: draft\nupdated: 2026-12-11\n---\n\n# Invented\n\nSee [widget](widget.md).\n')
-  writeFileSync(join(kb, 'model.md'), '---\ntype: Conflict\ntitle: Model\ndescription: A listed type.\nstatus: draft\nupdated: 2026-12-11\n---\n\n# Model\n\nSee [widget](widget.md).\n')
+  writeFileSync(join(kb, 'invented.md'), '---\ntype: Design Doc\ntitle: Invented\ndescription: A made-up type.\nstatus: draft\n---\n\n# Invented\n\nSee [widget](widget.md).\n')
+  writeFileSync(join(kb, 'model.md'), '---\ntype: Conflict\ntitle: Model\ndescription: A listed type.\nstatus: draft\n---\n\n# Model\n\nSee [widget](widget.md).\n')
   result = run(['lint'], kb)
   check(result.status !== 0 && /ERROR: \/invented\.md: type 'Design Doc' is not in SCHEMA\.md's type registry/.test(result.out) && !/model\.md: type/.test(result.out), `an unlisted type is an error, a listed one is not: ${result.out}`)
   rmSync(join(kb, 'invented.md'))
@@ -157,7 +157,7 @@ try {
 
   // Topic folders: only the ones SCHEMA.md lists; move repoints every link; each folder gets an index.md.
   mkdirSync(join(kb, 'stray'))
-  writeFileSync(join(kb, 'stray', 'lost.md'), '---\ntype: Concept\ntitle: Lost\ndescription: In an unlisted folder.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Lost\n\nSee [widget](../widget.md).\n')
+  writeFileSync(join(kb, 'stray', 'lost.md'), '---\ntype: Concept\ntitle: Lost\ndescription: In an unlisted folder.\nstatus: draft\n---\n\n# Lost\n\nSee [widget](../widget.md).\n')
   result = run(['lint'], kb)
   check(result.status === 0 && /folder 'stray\/' is not in SCHEMA/.test(result.out), `a new bundle lists no folders, so a page in one is reported: ${result.out}`)
   const schemaPath = join(kb, 'SCHEMA.md')
@@ -177,7 +177,7 @@ try {
   writeFileSync(join(kb, 'parts', 'index.md'), '---\ntitle: x\n---\n# Parts\n')
   check(run(['lint'], kb).status === 1, 'an index.md below the root with frontmatter is an error')
   run(['index'], kb)
-  for (let n = 0; n < 21; n += 1) writeFileSync(join(kb, `page-${String(n)}.md`), `---\ntype: Concept\ntitle: Page ${String(n)}\ndescription: Filler.\nstatus: draft\nupdated: 2026-12-09\n---\n\n# Page\n`)
+  for (let n = 0; n < 21; n += 1) writeFileSync(join(kb, `page-${String(n)}.md`), `---\ntype: Concept\ntitle: Page ${String(n)}\ndescription: Filler.\nstatus: draft\n---\n\n# Page\n`)
   result = run(['lint'], kb)
   check(/INFO: 2\d pages at the bundle root; propose topic folders/.test(result.out), `a crowded root suggests topic folders: ${result.out}`)
   for (let n = 0; n < 21; n += 1) rmSync(join(kb, `page-${String(n)}.md`))

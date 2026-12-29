@@ -214,7 +214,7 @@ check(record.wiki === 'payments' && record.wikiName === 'Payments' && maintained
 const today = new Date().toISOString().slice(0, 10)
 writeFileSync(join(ws, 'payments', 'concepts', 'refunds.md'), [
   '---', 'type: Concept', 'title: Refunds', 'description: How a card payment is refunded.',
-  'status: draft', `created: ${today}`, `updated: ${today}`, 'generated:', '  by: dsh/smoke', `  at: ${today}`, 'tags: []', '---', '',
+  'status: draft', 'generated:', '  by: dsh/smoke', `  at: ${today}`, 'tags: []', '---', '',
   '# Refunds', '', 'Refunds go back to the original card. See [the lifecycle](/concepts/knowledge-lifecycle.md).', '',
 ].join('\n'))
 const suggested = must(await api('/api/okf/team/changes', { query: { id: record.id } }), 'changes').suggested
@@ -457,7 +457,9 @@ check(toolCall.error?.message.includes('Unknown argument "extra"'), `tool: unkno
   await settle()
   check(store.agentAsker(roundId) !== undefined, 'the session registers its agent for the dialog')
   TestRenderer.act(() => { store.openPrDialog(roundId) })
-  await settle(300)
+  // The changes are read with git, which can take a while on a slow machine.
+  for (let tries = 0; tries < 100 && store.getSnapshot().team.changes[roundId]?.data === undefined; tries += 1) await settle(100)
+  await settle()
   const textOf = (node) => (node.children ?? []).map(child => (typeof child === 'string' ? child : textOf(child))).join('')
   const all = () => textOf({ children: [renderer.toJSON()].flat().filter(Boolean) })
   const summaryBox = () => renderer.root.find(node => node.type === 'textarea' && node.props.id === 'okf-pr-summary')
@@ -496,7 +498,7 @@ answer: {
 const reviewed = must(await api('/api/okf/team/review', { method: 'POST', body: { folder: 'payments', paths: ['concepts/overview.md', 'concepts/missing.md'] } }), 'mark reviewed')
 const overviewText = readFileSync(join(ws, 'payments', 'concepts', 'overview.md'), 'utf8')
 check(reviewed.reviewer === 'alice-gh' && reviewed.marked.length === 1 && reviewed.skipped.length === 1 && reviewed.record.id === record.id, `review: ${JSON.stringify({ ...reviewed, entry: undefined })}`)
-check(/verified:\n {2}- by: "human:alice-gh"\n {4}at: "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/.test(overviewText) && !overviewText.includes('lifecycle') && overviewText.includes('tags: [core]\n') && overviewText.includes('status: stable') && /stale_after: "\d{4}-\d{2}-\d{2}"/.test(overviewText), `marked page: ${overviewText}`)
+check(/verified:\n {2}- by: "human:alice-gh"\n {4}at: "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/.test(overviewText) && !/^(lifecycle|created|updated):/m.test(overviewText) && overviewText.includes('tags: [core]\n') && overviewText.includes('status: stable') && /stale_after: "\d{4}-\d{2}-\d{2}"/.test(overviewText), `marked page: ${overviewText}`)
 check(reviewed.pr?.pr !== undefined && reviewed.pr.eligible === false && !reviewed.pr.stamped.includes('concepts/overview.md'), `the review PR needs a person and is not reset: ${JSON.stringify(reviewed.pr ?? reviewed.prError)}`)
 const preview = must(await api('/api/okf/team/attach', { method: 'POST', body: { folder: 'payments' } }), 'attach payments')
 check(preview.entry.id === 'team-main-payments' && preview.entry.teamWiki === 'payments' && preview.entry.id !== record.entryId, `preview entry stays apart from the workspace entry: ${JSON.stringify(preview.entry)}`)
@@ -541,7 +543,7 @@ check(ci.status === 1 && ci.stdout.includes('project wiki: settlement') && ci.st
   const page = readFileSync(join(target, 'retries.md'), 'utf8')
   check(!page.includes('lifecycle:') && page.includes('status: stable'), `migrate folds the legacy key: ${page}`)
   const schema = readFileSync(join(target, 'SCHEMA.md'), 'utf8')
-  check(schema.includes('wiki_name: "Payouts"'), `SCHEMA.md names the wiki: ${schema.slice(0, 400)}`)
+  check(schema.includes('wiki_name: "Payouts"') && !/^(created|updated):/m.test(schema.split('\n---')[0]), `SCHEMA.md names the wiki: ${schema.slice(0, 400)}`)
   check(readFileSync(join(target, 'log.md'), 'utf8').includes('**Import**: Moved in from the local knowledge base My Notes'), 'the import is logged')
   check(readFileSync(join(target, 'index.md'), 'utf8').includes('retries.md'), 'index.md lists the moved pages')
   const hubAgents = readFileSync(join(moved.workspace, 'AGENTS.md'), 'utf8')

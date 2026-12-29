@@ -29,7 +29,9 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 ## Writing rules
 
 - Every page an agent writes or changes is an unreviewed draft: `status: draft`,
-  `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`, `updated: <today>`.
+  `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`.
+  `generated.at` is the page's date: write no `created` or `updated` key, and remove
+  them from a page you change (leave pages you do not change alone).
   Keep existing `verified` entries: they are history.
 - **Types come from the registry.** Every page's `type` is one listed in the bundle's
   `SCHEMA.md` *Type registry*, spelled exactly as listed; the example types in
