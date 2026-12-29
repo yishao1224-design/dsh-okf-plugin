@@ -76,7 +76,7 @@ older than its `generated.at`. Anything else is unverified, however good it look
   confirmed the content and gave you their id. Never take an id from git, the login
   or a commit. Otherwise ask them to use **Mark reviewed** on DSH's Team Wiki page,
   which also sets `stale_after` from the bundle's review cycle.
-  A pull request that records a human review always waits for a person.
+  A pull request that records a human review always waits for a person's decision.
 - **The review queue** is every stable page tagged `needs-review`, or whose
   `stale_after` has passed (or cannot be parsed), plus what `node scripts/okf.js drift`
   reports. Work it by re-reading each page against its sources:
@@ -135,7 +135,7 @@ Open pull request: do not commit or push yourself. Any other agent follows these
   or the reasons a person is needed; copy those into the description.
   On GitHub, add the `wiki-auto-merge` label only when it says eligible and lint passes,
   and remove the label if a later push changes that. CI checks again before merging.
-- **A person always merges** a pull request that does any of these:
+- **A person always decides** on a pull request that does any of these (it never merges automatically):
   - changes `AGENTS.md` (adding a project to the registry included) or anything under `published/`;
   - changes a `SCHEMA.md`, an archived page, or a file already under `sources/`;
   - edits a reviewed page, deletes a page, or records a human review;
@@ -143,7 +143,17 @@ Open pull request: do not commit or push yourself. Any other agent follows these
 
   Only a pull request that just adds or edits unreviewed pages (with their `index.md` and
   `log.md`, and new non-Markdown files under `sources/`) may merge automatically, where the
-  hub has that turned on. Never approve or merge your own pull request by hand.
+  hub has that turned on.
+- **Merging.** Apart from that automatic merge, merge a pull request only after a person has
+  explicitly agreed, in the conversation, to merge that pull request. First tell them what
+  it changes and why it needs a person. Asking you to write pages or open the pull request
+  is not agreement, and neither is silence or a comment on the pull request. If its content
+  changes after they agreed, ask again. Never submit an approving review yourself, and never
+  bypass a failing check or a required review.
+- **`Reviewed-by`.** Only when a person asks for it, add `Reviewed-by: <name>` as the last
+  line of the description, and of the merge commit message if you merge. Use the name they
+  give you for this; never take one from git, the login or a commit. It says who looked at the
+  pull request, and does not mark any page as reviewed: that takes a `verified` entry (see *Review rules*).
 
 ## Project registry
 
