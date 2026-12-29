@@ -18,6 +18,14 @@
  * When `GITHUB_OUTPUT` is set, writes `wiki=<folder>` there so the workflow
  * lints that project wiki. The verdict is recomputed from git here, never read
  * from the label the agent set. Node built-ins only.
+ *
+ *     node check-pr.js --wikis <base-ref> [head-ref=HEAD] [wiki-root]
+ *
+ * prints instead the bundle folders to lint for that change, one per line
+ * (`.` is the repository root), and always exits 0 when git works: every wiki
+ * with a changed file, and every one the change registers in AGENTS.md. A wiki
+ * the change removes is left out, unless the registry still lists it.
+ * examples/wiki-lint.yml runs it on every pull request.
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -27,9 +35,11 @@ import { adoName, publishedProject } from './host/publish.ts'
 import { parseRegistry } from './host/registry.ts'
 import { describeReview } from './host/review.ts'
 
-const [baseRef, headRef = 'HEAD', rootArg = ''] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const listOnly = args[0] === '--wikis'
+const [baseRef, headRef = 'HEAD', rootArg = ''] = listOnly ? args.slice(1) : args
 if (baseRef === undefined) {
-  console.error('usage: node check-pr.js <base-ref> [head-ref=HEAD] [wiki-root]')
+  console.error('usage: node check-pr.js [--wikis] <base-ref> [head-ref=HEAD] [wiki-root]')
   process.exit(2)
 }
 const root = rootArg.replace(/\\/g, '/').replace(/^\.\/|\/$/g, '')
@@ -105,6 +115,23 @@ try {
     const first = path.slice(prefix.length).split('/')
     if (first.length > 1 && existsAt(refs, `${prefix}${first[0] ?? ''}/SCHEMA.md`)) return `${prefix}${first[0] ?? ''}`
     return rootIsWiki ? root : undefined
+  }
+  if (listOnly) {
+    const bundles = (ref: string): string[] => parseRegistry(show(ref, 'AGENTS.md') ?? '')?.entries.map(entry => entry.bundle) ?? []
+    const before = new Set(bundles(mergeBase))
+    const registered = new Set(bundles(headRef))
+    // A bundle the registry does not list yet: the outermost changed folder holding a SCHEMA.md.
+    const unregistered = (path: string): string | undefined => {
+      const parts = path.split('/').slice(0, -1)
+      if (/^(\.|scripts$|skills$)/.test(parts[0] ?? '.')) return undefined
+      return parts.map((_, index) => parts.slice(0, index + 1).join('/')).find(folder => existsAt(refs, `${folder}/SCHEMA.md`))
+    }
+    const touched = files.filter(file => !file.path.startsWith('published/')).map(file => wikiOf(file.path) ?? unregistered(file.path))
+    const lintable = [...new Set([...touched, ...[...registered].filter(bundle => !before.has(bundle))])]
+      .filter((wiki): wiki is string => wiki !== undefined)
+      .filter(wiki => wiki === '' || registered.has(wiki) || existsAt([headRef], wiki))
+    for (const wiki of lintable.sort()) console.log(wiki === '' ? '.' : wiki)
+    process.exit(0)
   }
   const wikis = [...new Set(files.map(file => wikiOf(file.path)).filter((wiki): wiki is string => wiki !== undefined))]
   const wiki = wikis.length === 1 ? wikis[0] ?? '' : ''
