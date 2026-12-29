@@ -661,8 +661,8 @@ function EmptyHub({ store, data, t }: { readonly store: OkfStore, readonly data:
         'scripts/okf.js                shared OKF toolchain (lint, index, links, log, drift, migrate)',
         'skills/okf-generate, okf-consume  the official OKF agent skills',
         'published/Projects/           pages for the Azure DevOps wiki (generated)',
-        '.github/wiki/check-pr.js      auto-merge checker',
-        '.github/wiki/workflows/*.yml  auto-merge and ADO sync (move to .github/workflows to enable)',
+        '.github/wiki/check-pr.js      pull request checker',
+        '.github/wiki/workflows/*.yml  lint, auto-merge and ADO sync (copy to .github/workflows to enable)',
       ].join('\n')}</pre>
       {error !== undefined && <div style={{ ...st('error'), marginBottom: 10, whiteSpace: 'pre-wrap' }}>{error}</div>}
       <Button variant="primary" disabled={busy} onClick={setup}>{busy ? t('team.settingUp') : t('team.setUp')}</Button>

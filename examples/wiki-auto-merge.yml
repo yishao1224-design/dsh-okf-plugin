@@ -16,13 +16,23 @@
 # the eligibility check, both taken from the BASE branch (a pull request cannot
 # weaken the rules that judge it), and only then turns on GitHub auto-merge.
 #
-# Needs: "Allow auto-merge" in the repository settings, and branch protection
-# on the base branch that requires this job, so auto-merge waits for it.
+# It judges every pull request again after each push and label change:
+#   - labelled, eligible, lint passes: auto-merge is turned on.
+#   - no label, or needs a person: auto-merge is turned off if this workflow had
+#     turned it on, and the job passes, so a person can merge by hand.
+#   - labelled and eligible, but lint fails: turned off too, and the job fails.
+# Auto-merge a person turned on is left alone. Do not add an `if:` to the job:
+# GitHub counts a skipped job as passed, and a change that stopped being
+# eligible could then merge itself.
+#
+# Needs: "Allow auto-merge" in the repository settings, and branch protection on
+# the base branch that REQUIRES the job `wiki-check`: that is what holds a new
+# push back until it has been judged.
 name: wiki auto-merge
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: write
@@ -30,7 +40,6 @@ permissions:
 
 jobs:
   wiki-check:
-    if: contains(github.event.pull_request.labels.*.name, 'wiki-auto-merge')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,27 +52,62 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Only unreviewed pages of one project wiki changed (checker from the base branch)
-        id: check
-        run: |
-          git show "origin/${{ github.base_ref }}:.github/wiki/check-pr.js" > "$RUNNER_TEMP/check-pr.mjs"
-          node "$RUNNER_TEMP/check-pr.mjs" "origin/${{ github.base_ref }}" HEAD
-      - name: Lint that project wiki (toolchain and official OKF validator from the base branch)
-        run: |
-          base="origin/${{ github.base_ref }}"
-          tools="$RUNNER_TEMP/okf"
-          mkdir -p "$tools"
-          if git show "$base:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
-            git show "$base:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
-            python -m pip install --quiet pyyaml
-            node "$tools/okf.mjs" lint --bundle "${{ steps.check.outputs.wiki }}" --official --validator "$tools/validate.py"
-          else
-            # A hub not yet moved off the retired Python toolchain.
-            git show "$base:scripts/okf.py" > "$tools/okf.py"
-            mkdir -p scripts && cp "$tools/okf.py" scripts/okf.py
-            python scripts/okf.py lint --bundle "${{ steps.check.outputs.wiki }}"
-          fi
-      - name: Enable auto-merge
+      - name: Install the official validator's dependency
+        run: python -m pip install --quiet pyyaml
+      - name: Judge the pull request (rules from the base branch) and turn auto-merge on or off
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge --auto --squash "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}"
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/okf"
+          mkdir -p "$tools"
+
+          # The pull request as it is now; the event may be older than a push or a label change.
+          read_pr() {
+            gh api "repos/$REPO/pulls/$PR" --jq '"head=\(.head.sha)", "auto=\(.auto_merge.enabled_by.login // "")", (.labels[] | "label=\(.name)")' > "$tools/pr"
+          }
+          has() { grep -Fxq -- "$1" "$tools/pr"; }
+          # Leave auto-merge off, say why, and end the job with the given exit code.
+          leave_off() {
+            read_pr
+            if has "head=$HEAD_SHA" && has 'auto=github-actions[bot]'; then
+              gh pr merge --disable-auto "$PR" --repo "$REPO"
+              echo "::notice::Auto-merge turned off: $2"
+            else
+              echo "Not auto-merging: $2"
+            fi
+            exit "$1"
+          }
+
+          read_pr
+          has 'label=wiki-auto-merge' || leave_off 0 "no wiki-auto-merge label"
+
+          git show "$BASE:.github/wiki/check-pr.js" > "$tools/check-pr.mjs"
+          : > "$tools/output"
+          code=0
+          GITHUB_OUTPUT="$tools/output" node "$tools/check-pr.mjs" "$BASE" HEAD || code=$?
+          [ "$code" -ne 1 ] || leave_off 0 "it needs a person"
+          [ "$code" -eq 0 ] || leave_off "$code" "the check could not run"
+          wiki="$(sed -n 's/^wiki=//p' "$tools/output")"
+
+          if git show "$BASE:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
+            git show "$BASE:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
+            node "$tools/okf.mjs" lint --bundle "$wiki" --official --validator "$tools/validate.py" || leave_off 1 "lint failed"
+          else
+            # A hub not yet moved off the retired Python toolchain.
+            mkdir -p scripts
+            git show "$BASE:scripts/okf.py" > scripts/okf.py
+            python scripts/okf.py lint --bundle "$wiki" || leave_off 1 "lint failed"
+          fi
+
+          read_pr
+          has 'label=wiki-auto-merge' || leave_off 0 "the wiki-auto-merge label was removed"
+          if has 'auto='; then
+            # Refused when the branch moved on since this commit; the newer run decides then.
+            gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR" --repo "$REPO"
+          fi
