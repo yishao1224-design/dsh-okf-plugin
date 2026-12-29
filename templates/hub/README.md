@@ -25,8 +25,9 @@ no `workflow` token permission. To turn them on, copy them to `.github/workflows
 - `wiki-auto-merge.yml` re-checks each pull request with `.github/wiki/check-pr.js`
   and lets eligible ones (only unreviewed pages) merge themselves. Enable
   "Allow auto-merge" in the repository settings and make its job `wiki-check` a required
-  check too. It runs only on pull requests labelled `wiki-auto-merge`; on the others
-  GitHub counts it as passed.
+  check too, before relying on it. When a later push makes a pull request need a person,
+  the job turns the auto-merge it had enabled off again; required, it holds the push
+  back until then. Pull requests that need a person pass it and are merged by hand.
 - `wiki-auto-complete-ado.yml` is the same guard for a hub in **Azure Repos**: add it
   as a pipeline and make it a required Build validation policy on the base branch.
   The plugin turns auto-complete on for eligible pull requests; this pipeline

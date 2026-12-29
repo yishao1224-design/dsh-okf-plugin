@@ -1,6 +1,8 @@
 /**
- * Smoke test of examples/wiki-lint.yml: runs the workflow's own lint step, as
- * written in the file, on merge commits like the ones GitHub checks out.
+ * Smoke test of the hub's GitHub workflows: runs their own scripts, as written
+ * in the files. examples/wiki-lint.yml on merge commits like the ones GitHub
+ * checks out; examples/wiki-auto-merge.yml on pull request heads, with a fake
+ * `gh` that keeps the pull request's labels and auto-merge state.
  * Needs bash and git; without bash (plain Windows) it is skipped.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -14,10 +16,14 @@ if (process.platform === 'win32' || spawnSync('bash', ['--version']).status !== 
   console.log('lint-ci-smoke: skipped (needs a Unix bash)')
   process.exit(0)
 }
-const workflow = readFileSync(join(root, 'examples', 'wiki-lint.yml'), 'utf8')
-const block = /\n {8}shell: bash\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(workflow)?.[1]
-if (block === undefined) throw new Error('no lint step in examples/wiki-lint.yml')
-const script = block.replace(/^ {10}/gm, '')
+/** The bash step of a workflow, as the runner would execute it. */
+const stepOf = (file) => {
+  const block = /\n {8}shell: bash\n(?: {8}env:\n(?: {10}.*\n)+)?(?: {8})run: \|\n((?: {10}.*\n|\n)+)/.exec(readFileSync(join(root, 'examples', file), 'utf8'))?.[1]
+  if (block === undefined) throw new Error(`no bash step in examples/${file}`)
+  return block.replace(/^ {10}/gm, '')
+}
+const script = stepOf('wiki-lint.yml')
+const mergeScript = stepOf('wiki-auto-merge.yml')
 
 const work = mkdtempSync(join(tmpdir(), 'okf-lint-ci-'))
 const hub = join(work, 'hub')
@@ -72,6 +78,52 @@ try {
   run('a wiki removed but still registered', () => rmSync(join(hub, 'beta'), { recursive: true }), { status: 1, linted: ['beta'] })
   run('a weaker checker', () => { put('alpha/bad.md', BROKEN); put('.github/wiki/check-pr.js', '') }, { status: 1, linted: ['alpha'] })
   run('a toolchain update', () => { put('scripts/okf.js', `${readFileSync(join(hub, 'scripts/okf.js'), 'utf8')}\n// newer\n`); put('alpha/bad.md', BROKEN) }, { status: 1, linted: ['alpha'], says: '::warning::This pull request changes the linter' })
+  // ── wiki-auto-merge.yml ──
+  // The fake gh prints what the workflow's --jq filter would, from a state file.
+  const bin = join(work, 'bin')
+  const stateFile = join(work, 'pr.json')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'gh.mjs'), `
+import { readFileSync, writeFileSync } from 'node:fs'
+const file = ${JSON.stringify(stateFile)}
+const pr = JSON.parse(readFileSync(file, 'utf8'))
+const args = process.argv.slice(2)
+if (args[0] === 'api') {
+  console.log(['head=' + pr.head, 'auto=' + pr.auto, ...pr.labels.map(name => 'label=' + name)].join('\\n'))
+} else if (args.includes('--disable-auto')) pr.auto = ''
+else if (args.includes('--auto')) {
+  if (args[args.indexOf('--match-head-commit') + 1] !== pr.head) process.exit(1)
+  pr.auto = 'github-actions[bot]'
+}
+writeFileSync(file, JSON.stringify(pr))
+`)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, 'gh.mjs')}" "$@"\n`, { mode: 0o755 })
+  git('update-ref', 'refs/remotes/origin/main', 'main')
+  const BOT = 'github-actions[bot]'
+  const LABEL = 'wiki-auto-merge'
+  const judge = (name, change, { labels = [LABEL], auto = '', moved = false }, expected) => {
+    git('checkout', '-q', '-f', '-B', 'pr', 'main')
+    change()
+    git('add', '-A')
+    git('commit', '-qm', name)
+    const head = git('rev-parse', 'HEAD')
+    writeFileSync(stateFile, JSON.stringify({ head: moved ? 'newer' : head, auto, labels }))
+    const result = spawnSync('bash', ['-c', mergeScript], { cwd: hub, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: mkdtempSync(join(work, 'tmp-')), REPO: 'acme/hub', PR: '7', HEAD_SHA: head, BASE: 'origin/main' } })
+    const after = JSON.parse(readFileSync(stateFile, 'utf8')).auto
+    if ((result.status === 0) !== expected.passes || after !== expected.auto) throw new Error(`auto-merge, ${name}: exit ${result.status}, auto "${after}"\n${result.stdout}\n${result.stderr}`)
+    checks += 1
+  }
+  const good = () => put('alpha/log.md', `${readFileSync(join(hub, 'alpha/log.md'), 'utf8')}\n`)
+  const needsPerson = () => { good(); put('AGENTS.md', `${registry(['alpha', 'beta', 'legacy'])}\nMore.\n`) }
+  judge('eligible', good, {}, { passes: true, auto: BOT })
+  judge('eligible, already on', good, { auto: BOT }, { passes: true, auto: BOT })
+  judge('eligible, no label', good, { labels: [] }, { passes: true, auto: '' })
+  judge('stopped being eligible, label still on', needsPerson, { auto: BOT }, { passes: true, auto: '' })
+  judge('stopped being eligible, label gone', needsPerson, { auto: BOT, labels: ['other'] }, { passes: true, auto: '' })
+  judge('needs a person, who turned auto-merge on', needsPerson, { auto: 'alice', labels: [] }, { passes: true, auto: 'alice' })
+  judge('lint fails', () => put('alpha/bad.md', BROKEN), { auto: BOT }, { passes: false, auto: '' })
+  judge('a newer push while judging', good, { moved: true }, { passes: false, auto: '' })
+  if (/^ {4}if:/m.test(readFileSync(join(root, 'examples', 'wiki-auto-merge.yml'), 'utf8'))) throw new Error('wiki-check must run on every pull request: a skipped job counts as passed')
   console.log(`lint-ci-smoke: ${checks} checks passed`)
 } finally {
   rmSync(work, { recursive: true, force: true })
