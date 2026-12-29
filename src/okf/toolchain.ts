@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module, and to the hub rules in templates/hub/AGENTS.md, which travel with it: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.29.1'
+export const TOOLCHAIN_VERSION = '2026.12.29.2'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -1175,8 +1175,8 @@ run \`index\`: each folder gets its own \`index.md\`.
   with \`generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }\`.
   \`generated.at\` is the page's date: write no \`created\` or \`updated\` key.
 - **Reviews are people.** A \`verified\` entry by \`human:<id>\` is written by
-  the Team Wiki page's *Mark reviewed*, or by an agent only when that person
-  confirmed the content and gave their id. A review counts only while it is
+  the Team Wiki page's *Mark reviewed*, or by an agent when that person asks
+  for it, confirms the content and gives their id. A review counts only while it is
   not older than \`generated.at\`.
 - **Review cycle.** A reviewed page carries \`stale_after\` (Mark reviewed sets
   it); a stable page to re-check sooner carries the \`needs-review\` tag.
