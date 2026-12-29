@@ -748,7 +748,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   writeFileSync(join(again.workspace, 'AGENTS.md'), '# Team hub\n\nRun `node scripts/okf.js lint`.\n\n## Project registry\n\n| Project | Bundle |\n|---|---|\n| Glossary | `glossary/` |\n')
   must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'glossary' } }), 'maintain with an older okf.js and older rules')
   const updated = readFileSync(join(again.workspace, 'AGENTS.md'), 'utf8')
-  check(readFileSync(join(again.workspace, 'scripts', 'okf.js'), 'utf8') === ours && updated.includes('## Review rules') && !updated.includes('Run `node scripts/okf.js lint`.') && updated.includes('| Glossary | `glossary/` |'), `an older okf.js hub gets the current AGENTS.md rules: ${updated.slice(0, 200)}`)
+  check(readFileSync(join(again.workspace, 'scripts', 'okf.js'), 'utf8') === ours && updated.includes('## Review rules') && updated.includes('## Pull request rules') && !updated.includes('Run `node scripts/okf.js lint`.') && updated.includes('| Glossary | `glossary/` |'), `an older okf.js hub gets the current AGENTS.md rules: ${updated.slice(0, 200)}`)
   // Merged on GitHub while the session is open: the dialog's changes notice it without the Team Wiki page.
   {
     const merged = pulls.find(pull => pull.number === refreshed.pr?.number)
