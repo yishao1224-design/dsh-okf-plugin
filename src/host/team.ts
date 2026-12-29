@@ -56,7 +56,7 @@ import { AzureDevOps } from './azure.ts'
 import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
 import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, linesAbout, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt, type SyncTaskRepo } from './codesync.ts'
-import { describeReview, markReviewed, joinPage, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
+import { describeReview, dropKeys, markReviewed, joinPage, RETIRED_KEYS, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
 import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
@@ -1372,7 +1372,7 @@ export function openTeam(options: TeamOptions): Team {
       await recordCommits(record, plan.flatMap(({ code, state, task }, index) => state === 'same' && recorded[index]?.named === true
         ? []
         : [{ commit: code.commit, repo: code.url, ...state !== 'changed' || task.from === undefined ? {} : { from: task.from } }]))
-      const prompt = syncPrompt({ wikiName: record.wikiName, folder: record.wiki, repos: plan.map(item => item.task), agent: options.agentActor, date: today() })
+      const prompt = syncPrompt({ wikiName: record.wikiName, folder: record.wiki, repos: plan.map(item => item.task), agent: options.agentActor })
       return { ...info, init: { checkouts: codes.map(code => ({ code: code.rel, repo: code.url, commit: code.commit })), prompt } }
     })
     const { init, ...info } = answer
@@ -1435,7 +1435,6 @@ export function openTeam(options: TeamOptions): Team {
     }
     const opened = await openRound(folder)
     const reviewer = await reviewerId(await load())
-    const date = today()
     const due = new Date(Date.now() + REVIEW_VALID_DAYS * 86_400_000)
     const staleAfter = `${String(due.getFullYear())}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
     const marked: string[] = []
@@ -1450,7 +1449,7 @@ export function openTeam(options: TeamOptions): Team {
           continue
         }
         try {
-          await writeFile(file, markReviewed(before, reviewer, date, staleAfter))
+          await writeFile(file, markReviewed(before, reviewer, staleAfter))
           marked.push(path)
         } catch (error) {
           skipped.push(`${path} (${(error as Error).message})`)
@@ -2042,7 +2041,7 @@ export function openTeam(options: TeamOptions): Team {
   }
 
   /**
-   * Name the project wiki in its SCHEMA.md (`wiki_name`) and stamp `updated`.
+   * Name the project wiki in its SCHEMA.md (`wiki_name`), without the retired keys a copied one may carry.
    * @param target - the bundle folder.
    * @param name - the project's name.
    */
@@ -2050,8 +2049,8 @@ export function openTeam(options: TeamOptions): Team {
     const schemaPath = join(target, 'SCHEMA.md')
     const schema = splitPage(await readFile(schemaPath, 'utf8'))
     if (schema !== undefined) {
-      const values: Record<string, string[]> = { wiki_name: [`wiki_name: ${JSON.stringify(name)}`], updated: [`updated: ${today()}`] }
-      await writeFile(schemaPath, joinPage({ ...schema, block: setKeys(schema.block, values) }))
+      const values: Record<string, string[]> = { wiki_name: [`wiki_name: ${JSON.stringify(name)}`] }
+      await writeFile(schemaPath, joinPage({ ...schema, block: setKeys(dropKeys(schema.block, RETIRED_KEYS), values) }))
     }
   }
 
@@ -2241,7 +2240,7 @@ export function openTeam(options: TeamOptions): Team {
         const after = reviewState(file.after)
         if (before.state !== 'reviewed' || after.state !== 'reviewed') continue
         if (after.reviewer !== before.reviewer || after.reviewedAt !== before.reviewedAt) continue
-        await writeFile(join(repo, file.path), stampAgentEdit(file.after, options.agentActor, today()))
+        await writeFile(join(repo, file.path), stampAgentEdit(file.after, options.agentActor))
         stamped.push(file.path.slice(prefix.length))
       }
     }

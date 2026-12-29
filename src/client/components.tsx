@@ -724,7 +724,7 @@ function PageView({ store, entry, path, summary, t }: { readonly store: OkfStore
           <div style={{ ...st('stats'), marginBottom: 6 }}>
             {known?.type !== undefined && <span style={st('badge')}>{known.type}</span>}
             {(known?.stage ?? known?.status) !== undefined && <span style={sx('badge', stateTone(known?.stage ?? known?.status))}>{(known?.stage ?? known?.status)?.replace('_', ' ')}</span>}
-            {known?.updated !== undefined && <span style={st('badge')}>{known.updated}</span>}
+            {known?.generatedAt !== undefined && <span style={st('badge')} title={known.generatedAt}>{known.generatedAt.slice(0, 10)}</span>}
           </div>
           {Object.keys(page.value.meta).length > 0 && (
             <details style={{ margin: '0 0 14px' }}>

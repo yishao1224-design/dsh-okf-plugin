@@ -271,7 +271,6 @@ export interface SyncTask {
   /** Every code repository of the project, also those without changes. */
   readonly repos: readonly SyncTaskRepo[]
   readonly agent: string
-  readonly date: string
 }
 
 const LIST_CAP = 150
@@ -333,7 +332,7 @@ export function syncPrompt(task: SyncTask): string {
     '',
     ...lead,
     'Then:',
-    `- Update every page whose content no longer matches the code. Write as an unreviewed draft (status: draft, updated: ${task.date}, generated: { by: "${task.agent}", at: "<now as an RFC 3339 date-time>" }); never mark your own changes reviewed.`,
+    `- Update every page whose content no longer matches the code. Write as an unreviewed draft (status: draft, generated: { by: "${task.agent}", at: "<now as an RFC 3339 date-time>" }); never mark your own changes reviewed.`,
     ...several
       ? ['- Cite each file by its URL in its own repository, and re-point the `sources` you re-read at the new commit:', ...touched.map(repo => `  - ${repoLabel(repo.url)}: resource: ${repo.resource}`)]
       : [`- Re-point the \`sources\` you re-read at the new commit (resource: ${only?.resource ?? ''}).`],

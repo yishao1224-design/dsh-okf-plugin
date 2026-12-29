@@ -64,7 +64,7 @@ write(remoteA, {
   'docs/kb/log.md': '# Log\n\n## 2026-10-01\n* **Creation**: seeded.\n',
   'docs/kb/concepts/alpha.md': [
     '---', 'type: Concept', 'title: Alpha Widget', 'description: What an alpha widget is.', 'status: stable',
-    'updated: 2026-10-01', 'tags: [widgets, core]', 'sources:', '  - resource: /sources/x.md', '    id: x', '---', '',
+    'generated: { by: "dsh/agent", at: "2026-10-01T09:30:00Z" }', 'tags: [widgets, core]', 'sources:', '  - resource: /sources/x.md', '    id: x', '---', '',
     '# Alpha Widget', '', 'An alpha widget **rotates** the `gearbox`. See [Beta](/concepts/beta.md) and [Gamma](../entities/gamma.md).', '',
     '<script>alert(1)</script>', '', '[evil](javascript:alert(1)) and [site](https://example.com)', '',
     '| Key | Value |', '|-----|------:|', '| a | 1 |', '', '- one', '- two', '  - nested', '', '```js', 'const x = "<b>"', '```', '',
@@ -168,6 +168,7 @@ check(summary.pages.length === 6, `summary pages ${String(summary.pages?.length)
 check(summary.types.Concept === 2 && summary.types.Schema === 1 && summary.states.active === 3 && summary.states.deprecated === 1, `summary counts ${JSON.stringify(summary.types)} ${JSON.stringify(summary.states)}`)
 check(JSON.stringify(summary.untyped) === '["entities/gamma.md"]', `untyped ${JSON.stringify(summary.untyped)}`)
 const alpha = summary.pages.find(page => page.path === 'concepts/alpha.md')
+check(alpha?.generatedAt === '2026-10-01T09:30:00Z', `a page is dated by generated.at: ${JSON.stringify(alpha)}`)
 check(alpha?.title === 'Alpha Widget' && alpha.tags.join(',') === 'widgets,core' && alpha.stage === 'active', `alpha summary ${JSON.stringify(alpha)}`)
 check(summary.pages.find(page => page.path === 'index.md')?.reserved === true, 'index.md must be reserved')
 answer = await api('/api/okf/page', { query: { id: 'alpha-kb', path: '/concepts/alpha.md' } })

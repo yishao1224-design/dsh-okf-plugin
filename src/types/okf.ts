@@ -66,7 +66,8 @@ export interface PageSummary {
   readonly status?: string
   /** The lifecycle stage read off `status`, the `needs-review` tag and the folder (see host/stage.ts). */
   readonly stage?: string
-  readonly updated?: string
+  /** `generated.at`: when the page's content last changed in meaning. */
+  readonly generatedAt?: string
   readonly tags: readonly string[]
   /** True for index.md and log.md, which OKF reserves. */
   readonly reserved: boolean

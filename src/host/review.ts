@@ -356,42 +356,46 @@ export function today(): string {
 }
 
 /**
+ * Frontmatter keys the wiki no longer uses, dropped when a page is written:
+ * `lifecycle` is read off `status`, and `created` / `updated` repeated OKF's
+ * `generated.at` (the last change in meaning) and git's history.
+ */
+export const RETIRED_KEYS = ['lifecycle', 'created', 'updated'] as const
+
+/**
  * Stamp an agent edit: the page becomes an unreviewed draft written by `actor`.
- * Keeps `verified` (it is history), `created`, and every other key.
+ * Keeps `verified` (it is history) and every other key, except the retired
+ * ones ({@link RETIRED_KEYS}).
  * `generated.at` is a date-time, because consumers compare it with `verified[].at`.
  * @param source - the file after the edit.
  * @param agent - the `generated.by` actor, e.g. `dsh/deepseek-v4`.
- * @param date - today, for `updated`.
  * @param at - the instant of the edit, for `generated.at`; default now.
  * @returns the stamped file.
  * @throws {Error} when the file has no frontmatter.
  */
-export function stampAgentEdit(source: string, agent: string, date: string, at: string = instantText()): string {
+export function stampAgentEdit(source: string, agent: string, at: string = instantText()): string {
   const page = splitPage(source)
   if (page === undefined) throw new Error('The page has no YAML frontmatter.')
   const values: Record<string, string[]> = {
     status: ['status: draft'],
-    updated: [`updated: ${date}`],
     generated: ['generated:', `  by: ${JSON.stringify(agent)}`, `  at: ${JSON.stringify(at)}`],
   }
-  if (keyLines(page.block, 'created') === undefined) values.created = [`created: ${date}`]
-  return joinPage({ ...page, block: setKeys(dropKeys(page.block, ['lifecycle']), values) })
+  return joinPage({ ...page, block: setKeys(dropKeys(page.block, RETIRED_KEYS), values) })
 }
 
 /**
  * Mark a page reviewed by a person: append `{ by: human:<id>, at: <date> }` to
  * `verified` (earlier entries stay, they are history), set `status: stable`,
- * `stale_after` and `updated`, and clear the `needs-review` tag and a legacy
- * `lifecycle` key.
+ * and `stale_after`, and clear the `needs-review` tag and the retired keys
+ * ({@link RETIRED_KEYS}).
  * @param source - the page.
  * @param reviewer - the person's id, without `human:`.
- * @param date - today, `YYYY-MM-DD`, for `updated`.
  * @param staleAfter - when the page is due for another look.
  * @param at - the instant of the review, for `verified[].at`; default now.
  * @returns the marked page.
  * @throws {Error} when the page has no frontmatter.
  */
-export function markReviewed(source: string, reviewer: string, date: string, staleAfter: string, at: string = instantText()): string {
+export function markReviewed(source: string, reviewer: string, staleAfter: string, at: string = instantText()): string {
   const page = splitPage(source)
   if (page === undefined) throw new Error('The page has no YAML frontmatter.')
   const entry = { by: `human:${reviewer}`, at }
@@ -404,10 +408,9 @@ export function markReviewed(source: string, reviewer: string, date: string, sta
   const kept = tags.filter(tag => tag !== REVIEW_TAG)
   return joinPage({
     ...page,
-    block: setKeys(dropKeys(page.block, ['lifecycle']), {
+    block: setKeys(dropKeys(page.block, RETIRED_KEYS), {
       status: ['status: stable'],
       ...kept.length === tags.length ? {} : { tags: [`tags: [${kept.join(', ')}]`] },
-      updated: [`updated: ${date}`],
       stale_after: [`stale_after: ${JSON.stringify(staleAfter)}`],
       verified,
     }),

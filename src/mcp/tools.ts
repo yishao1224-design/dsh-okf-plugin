@@ -336,7 +336,7 @@ function readPage(wiki: Snapshot, args: Record<string, unknown>): ToolResult {
       description: page.description,
       type: page.type,
       tags: page.tags,
-      ...page.updated === undefined ? {} : { updated: page.updated },
+      ...page.review.generatedAt === undefined ? {} : { generated_at: page.review.generatedAt },
       trust: t,
       links: page.links,
       backlinks,
