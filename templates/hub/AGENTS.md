@@ -70,18 +70,27 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 A page is *reviewed* when its newest `verified` entry is by `human:<id>` and is not
 older than its `generated.at`. Anything else is unverified, however good it looks.
 
-- **Agents never review their own work.** Never mark content you wrote or changed
-  in this session as reviewed, and never set `status: stable` on it.
-- Record a `verified` entry by `human:<id>` only when that person, in the conversation,
-  confirmed the content and gave you their id. Never take an id from git, the login
-  or a commit. Otherwise ask them to use **Mark reviewed** on DSH's Team Wiki page,
-  which also sets `stale_after` from the bundle's review cycle.
+- **Reviewing is a person's decision.** Never mark a page reviewed, or set `status: stable`
+  on it, on your own initiative, however sure you are of what you wrote.
+- **A person can ask you to mark pages reviewed for them**, pages you wrote included.
+  Do it when that person, in the conversation, says which pages, confirms they have read them
+  and agree with the content, and gives you their id. Ask for whatever is missing; never take
+  an id from git, the login or a commit. On each of those pages, and no other, set the same
+  fields as **Mark reviewed** on DSH's Team Wiki page (which they can also use instead):
+  - add `{ by: "human:<id>", at: "<now, RFC 3339 date-time>" }` at the end of `verified`,
+    keeping every earlier entry;
+  - `status: stable`;
+  - `stale_after: "<YYYY-MM-DD>"`, 182 days from today unless the person gives another date;
+  - remove the `needs-review` tag if it is there.
+
+  Leave the body and `generated` as they are. If the content still has to change, change it first
+  and have the person confirm the result: a later edit makes the page an unreviewed draft again.
   A pull request that records a human review always waits for a person's decision.
 - **The review queue** is every stable page tagged `needs-review`, or whose
   `stale_after` has passed (or cannot be parsed), plus what `node scripts/okf.js drift`
   reports. Work it by re-reading each page against its sources:
   - still true: change nothing (any edit makes it an unreviewed draft again) and tell
-    the person it is ready for Mark reviewed, which also drops the `needs-review` tag;
+    the person it is ready to be marked reviewed, which also drops the `needs-review` tag;
   - changed: rewrite it as a draft, re-pin the sources you re-read
     (`node scripts/okf.js drift --hash <file>` for `blob:`, `--sha256 <file>` for `sha256:`);
   - sources disagree: say so in the body, tag it `contested`, and ask a person; when the
@@ -150,10 +159,6 @@ Open pull request: do not commit or push yourself. Any other agent follows these
   is not agreement, and neither is silence or a comment on the pull request. If its content
   changes after they agreed, ask again. Never submit an approving review yourself, and never
   bypass a failing check or a required review.
-- **`Reviewed-by`.** Only when a person asks for it, add `Reviewed-by: <name>` as the last
-  line of the description, and of the merge commit message if you merge. Use the name they
-  give you for this; never take one from git, the login or a commit. It says who looked at the
-  pull request, and does not mark any page as reviewed: that takes a `verified` entry (see *Review rules*).
 
 ## Project registry
 

@@ -261,7 +261,7 @@ const NON_BUNDLE_DIRS = new Set(['.git', '.github', '.claude', '.agents', '.curs
 const PULLS_TTL_MS = 60_000
 /** Pages read per wiki, at most. */
 const PAGE_CAP = 5000
-/** How long a review holds before the page is due for another look. */
+/** How long a review holds before the page is due for another look. The agent rules (templates/hub/AGENTS.md, knowledge.ts, starter.ts) name it too. */
 const REVIEW_VALID_DAYS = 182
 
 /**
