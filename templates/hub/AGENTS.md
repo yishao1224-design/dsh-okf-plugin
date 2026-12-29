@@ -144,6 +144,30 @@ Open pull request: do not commit or push yourself. Any other agent follows these
   or the reasons a person is needed; copy those into the description.
   On GitHub, add the `wiki-auto-merge` label only when it says eligible and lint passes,
   and remove the label if a later push changes that. CI checks again before merging.
+- **Push and open it.** Push the branch with `git push -u origin <branch>`, using the Git login
+  already on the machine. Then open the pull request with the first of these you can use:
+  1. **GitHub CLI**, when `gh auth status --hostname <host>` says it is signed in
+     (`<host>` is the hub's: `github.com`, or your GitHub Enterprise host). In the hub's folder:
+     - put the description in a file outside the repository, then run
+       `gh pr create --base <base branch> --head <branch> --title "<title>" --body-file <file>`;
+     - only when the check above allows the label: `gh label create wiki-auto-merge`
+       (ignore the error if it already exists), then `gh pr edit <number> --add-label wiki-auto-merge`.
+  2. **Your own GitHub tool** (an MCP server or a built-in one), if it reaches the hub's host:
+     same base, branch, title, description and label.
+  3. **Neither:** give the person this link, with the title and description ready to paste, and
+     tell them whether the label applies:
+     `https://<host>/<owner>/<repo>/compare/<base branch>...<branch>?expand=1`.
+
+  When the branch already has an open pull request (`gh pr list --head <branch>`), pushing updates
+  it: do not open a second one, only bring its title, description and label up to date.
+  For a hub on Azure DevOps, use `az repos pr create` when it is signed in, else the link
+  `<repository URL>/pullrequestcreate?sourceRef=<branch>&targetRef=<base branch>`;
+  leave auto-complete to a person.
+  Finish by giving the person the pull request's link and saying whether it needs them.
+- **No tokens in the conversation.** Never ask the person to paste a token or password, never look
+  for one in files or settings, and never write one to a file, a remote URL or a command.
+  If signing in is needed, ask them to run `gh auth login --hostname <host>` themselves.
+  If the push is refused, stop and tell them: they need write access to the hub.
 - **A person always decides** on a pull request that does any of these (it never merges automatically):
   - changes `AGENTS.md` (adding a project to the registry included) or anything under `published/`;
   - changes a `SCHEMA.md`, an archived page, or a file already under `sources/`;
