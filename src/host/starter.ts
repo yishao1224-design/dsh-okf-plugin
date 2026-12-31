@@ -166,7 +166,7 @@ function agentRules(name: string, nested?: NestedPlace, kit = false): string[] {
     'Before writing:',
     '',
     `1. Read \`${at}SCHEMA.md\`: page types, tags and the bundle's Team rules.`,
-    `2. Read \`${at}index.md\` so you update an existing page instead of writing a duplicate.`,
+    `2. Read \`${at}index.md\`, and before every new page run ${okf('similar "<planned title>"')}: read the pages it marks SAME NAME or SIMILAR, update one that covers the subject, and write a new page only when none does. ${okf('search "<words>"')} finds pages by keyword.`,
     `3. Read the newest entries of \`${at}log.md\`.`,
     '',
     'Rules:',

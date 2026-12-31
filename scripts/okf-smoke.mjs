@@ -241,6 +241,51 @@ try {
   result = run(['lint'], local)
   check(/WARN: \/widget\.md: source file sources\/2026-12-09-note\.txt has no sha256/.test(result.out), `lint warns on a sources/ file without sha256: ${result.out}`)
 
+  // search and similar: code names, headings, Chinese, retired pages.
+  const find = join(work, 'find')
+  mkdirSync(join(find, 'archive'), { recursive: true })
+  run(['init', '--name', 'Find KB'], find)
+  const page = (path, front, body) => writeFileSync(join(find, path), ['---', 'type: Concept', ...front, '---', '', body, ''].join('\n'))
+  page('wiki-workbench.md', ['title: WikiWorkbench', 'description: The sidebar page.', 'status: draft'], '# WikiWorkbench\n\nOpened from the sidebar.')
+  page('refunds.md', ['title: Refund policy', 'description: When money goes back.', 'status: stable'], '# Refund policy\n\n## Chargeback window\n\nSixty days.')
+  page('ledger.md', ['title: Ledger', 'description: Bookkeeping.', 'status: stable'], '# Ledger\n\nA chargeback is booked here.\n\n```sh\n# Nightly export\n```')
+  page('refund-flow-zh.md', ['title: 退款流程说明', 'description: 退款如何处理', 'status: stable'], '# 退款流程说明\n\n先审核，再打款。')
+  page('old-ledger.md', ['title: Ledger v1', 'description: The old books.', 'status: deprecated', 'superseded_by: ledger.md'], '# Ledger v1\n\nSee [Ledger](ledger.md).')
+  page('archive/paper-ledger.md', ['title: Paper ledger', 'description: Before computers.', 'status: deprecated'], '# Paper ledger\n\nLedger books.')
+  const lines = args => run(args, find).out.split('\n').filter(line => line !== '')
+  check(lines(['search', 'workbench'])[0].startsWith('/wiki-workbench.md — WikiWorkbench (Concept, draft, unreviewed)'), `a part of a code name finds the page: ${lines(['search', 'workbench'])}`)
+  check(lines(['search', 'wikiworkbench'])[0].startsWith('/wiki-workbench.md'), 'the whole code name still finds the page')
+  check(lines(['search', '退款'])[0].startsWith('/refund-flow-zh.md'), 'Chinese search')
+  const chargeback = lines(['search', 'chargeback']).filter(line => line.startsWith('/'))
+  check(chargeback.length === 2 && chargeback[0].startsWith('/refunds.md'), `a heading outranks body text: ${chargeback}`)
+  const ledger = run(['search', 'ledger'], find)
+  check(ledger.status === 0 && !/^\/old-ledger/m.test(ledger.out) && ledger.out.includes('replaces /old-ledger.md') && ledger.out.includes('1 deprecated with no replacement left out'), `retired pages are left out and counted: ${ledger.out}`)
+  const all = run(['search', 'ledger', '--deprecated'], find).out
+  check(all.includes('/old-ledger.md — Ledger v1 (Concept, deprecated') && all.includes('/archive/paper-ledger.md — Paper ledger (Concept, archived'), `--deprecated lists them: ${all}`)
+  // An old name finds the page that replaced it, through a chain; a circle or a missing target stays hidden.
+  page('cashbook.md', ['title: Cashbook', 'description: Older still.', 'status: deprecated', 'superseded_by: /old-ledger.md'], '# Cashbook\n\nMoved.')
+  page('ring-a.md', ['title: Zeppelin', 'description: A.', 'status: deprecated', 'superseded_by: ring-b.md'], '# Zeppelin')
+  page('ring-b.md', ['title: Ring B', 'description: B.', 'status: deprecated', 'superseded_by: ring-a.md'], '# Ring B')
+  page('lost.md', ['title: Dirigible', 'description: C.', 'status: deprecated', 'superseded_by: nowhere.md'], '# Dirigible')
+  const old = lines(['search', 'cashbook']).filter(line => line.startsWith('/'))
+  check(old.length === 1 && old[0] === '/ledger.md — Ledger (Concept, active, unreviewed), replaces /cashbook.md', `an old name finds the new page: ${old}`)
+  check(run(['search', 'zeppelin'], find).out.startsWith('search: 0 of 0') && run(['search', 'dirigible'], find).out.includes('1 deprecated with no replacement'), 'a circle and a missing replacement stay hidden')
+  check(lines(['similar', 'Cashbook'])[0].endsWith('replaced by /ledger.md'), `similar names the replacement: ${lines(['similar', 'Cashbook'])}`)
+  check(lines(['search', 'ledger', '--deprecated', '--limit', '1']).filter(line => line.startsWith('/')).length === 1, '--limit')
+  check(run(['search', 'ledger', '--type', 'Entity'], find).out.includes('0 of 0'), '--type')
+  check(run(['search', 'ledger', '--limit', '0'], find).status === 2 && run(['search'], find).status === 2 && run(['similar'], find).status === 2, 'usage errors')
+  for (const name of ['Wiki Workbench', 'wiki-workbench', 'WikiWorkbench']) {
+    check(lines(['similar', name])[0].startsWith('SAME NAME: /wiki-workbench.md'), `similar ${name}: ${lines(['similar', name])}`)
+  }
+  for (const [name, path] of [['Refunds policy for cards', '/refunds.md'], ['退款流程', '/refund-flow-zh.md'], ['Chargeback window', '/refunds.md']]) {
+    const top = lines(['similar', name])[0]
+    check(top.startsWith(`SIMILAR: ${path}`), `similar ${name}: ${top}`)
+  }
+  check(lines(['similar', 'Paper Ledger'])[0].startsWith('SAME NAME: /archive/paper-ledger.md'), 'a retired page still holds its name')
+  check(lines(['similar', 'Chargeback dispute letters'])[0].startsWith('related: '), `a shared word alone is only related: ${lines(['similar', 'Chargeback dispute letters'])}`)
+  const none = run(['similar', 'Kubernetes ingress'], find)
+  check(none.status === 0 && none.out.startsWith('similar: no page covers'), `nothing similar: ${none.out}`)
+
   // migrate brings a v0.2 bundle (the knowledgeAgent fixture) to v0.3.
   const legacy = join(work, 'legacy')
   cpSync(join(root, 'scripts', 'fixtures', 'bundle'), legacy, { recursive: true })

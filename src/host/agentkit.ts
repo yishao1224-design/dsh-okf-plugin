@@ -93,7 +93,7 @@ function toolchainSkill(version: string | undefined): string {
   return [
     '---',
     'name: okf-toolchain',
-    'description: Run okf.js, the OKF toolchain for the knowledge base(s) in this folder (see AGENTS.md) - expand [[wiki-links]], rebuild index.md, add a log.md entry, lint, move a page and repoint its links, check pinned sources for drift. Use it after writing or changing pages with okf-generate.',
+    'description: Run okf.js, the OKF toolchain for the knowledge base(s) in this folder (see AGENTS.md) - search pages, check for an existing page before writing a new one, expand [[wiki-links]], rebuild index.md, add a log.md entry, lint, move a page and repoint its links, check pinned sources for drift. Use it before writing a new page, and after writing or changing pages with okf-generate.',
     '---',
     '',
     '# OKF toolchain',
@@ -108,6 +108,8 @@ function toolchainSkill(version: string | undefined): string {
     '',
     '| Command | What it does |',
     '|---------|--------------|',
+    '| `similar "TITLE"` | Before writing a new page: list the pages that may already cover it. |',
+    '| `search "QUERY"` | Find pages by keyword, best first (`--type T`, `--limit N`; `--deprecated` also lists retired ones). |',
     '| `links` | Expand `[[slug]]` / `[[slug\\|text]]` shorthand into canonical links. |',
     '| `index` | Regenerate index.md (one per folder). |',
     '| `log "**Update**: …"` | Add a dated entry to log.md. |',

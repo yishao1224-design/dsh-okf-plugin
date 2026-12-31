@@ -10,6 +10,13 @@
  *                                              the bundle's conventions; with
  *                                              --official also the official
  *                                              OKF validator (validate.py)
+ *     search "QUERY" [--type T] [--limit N] [--deprecated]
+ *                                              find pages by keyword, best first;
+ *                                              a retired page brings up the one that
+ *                                              replaced it; --deprecated also lists
+ *                                              the retired ones
+ *     similar "TITLE" [--limit N]              before writing a new page: the pages
+ *                                              that may already cover it
  *     index                                    regenerate index.md (and one per folder)
  *     move FROM TO                             move a page (TO ending in / keeps its
  *                                              name) and repoint every link to it
@@ -29,6 +36,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { searchBundle, similarPages } from './search.ts'
 import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
 const [command, ...rest] = process.argv.slice(2)
@@ -43,7 +51,7 @@ for (let index = 0; index < rest.length; index += 1) {
   const [key, inline] = arg.slice(2).split(/=(.*)/s, 2)
   const next = rest[index + 1]
   if (inline !== undefined) flags.set(key ?? '', inline)
-  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash', 'sha256'].includes(key ?? '') && next !== undefined) {
+  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash', 'sha256', 'type', 'limit'].includes(key ?? '') && next !== undefined) {
     flags.set(key ?? '', next)
     index += 1
   } else flags.set(key ?? '', true)
@@ -60,7 +68,7 @@ const flag = (name: string): string | undefined => {
  */
 function usage(message: string): never {
   console.error(`okf.js: ${message}`)
-  console.error('usage: node okf.js <init|lint|index|links|log|move|drift|migrate|version> [--bundle DIR] …')
+  console.error('usage: node okf.js <init|lint|search|similar|index|links|log|move|drift|migrate|version> [--bundle DIR] …')
   process.exit(2)
 }
 
@@ -103,6 +111,30 @@ switch (command) {
     }
     console.log(formatLint(report))
     process.exit(report.errors.length > 0 ? 1 : 0)
+    break
+  }
+  case 'search': {
+    const query = unmojibake(positional.join(' ').trim())
+    if (query === '') usage('search needs a query')
+    const type = flag('type')
+    const { hits, total, hidden } = searchBundle(root, query, { ...type === undefined ? {} : { type }, limit: limitFlag(10), deprecated: flags.has('deprecated') })
+    for (const hit of hits) console.log(`${pageLine(hit)}${hit.replaces.length === 0 ? '' : `, replaces ${hit.replaces.join(', ')}`}${hit.snippet === '' ? '' : `\n    ${hit.snippet}`}`)
+    console.log(`${hits.length === 0 ? '' : '\n'}search: ${String(hits.length)} of ${String(total)} matching page(s)${hidden === 0 ? '' : `; ${String(hidden)} deprecated with no replacement left out, --deprecated lists them`}`)
+    break
+  }
+  case 'similar': {
+    const title = unmojibake(positional.join(' ').trim())
+    if (title === '') usage('similar needs the title of the page you plan to write')
+    const pages = similarPages(root, title, limitFlag(5))
+    const labels = { same: 'SAME NAME', similar: 'SIMILAR', related: 'related' } as const
+    for (const page of pages) console.log(`${labels[page.match]}: ${pageLine(page)}${page.replacedBy === undefined ? '' : `, replaced by ${page.replacedBy}`}`)
+    const same = pages.some(page => page.match === 'same')
+    const close = pages.some(page => page.match === 'similar')
+    console.log(`${pages.length === 0 ? '' : '\n'}similar: ${same
+      ? `"${title}" already exists; update that page (if it is deprecated, the one that replaced it) instead of writing a new one`
+      : close
+        ? 'read the SIMILAR page(s) first; update one if it covers the same thing, write a new page only if none does'
+        : `no page covers "${title}" by name${pages.length === 0 ? '' : '; the related page(s) only mention its words and may be worth linking'}`}`)
     break
   }
   case 'index': {
@@ -175,6 +207,27 @@ switch (command) {
   }
   default:
     usage(`unknown command '${command}'`)
+}
+
+/**
+ * The `--limit` flag.
+ * @param fallback - the value without one.
+ * @returns the limit.
+ */
+function limitFlag(fallback: number): number {
+  if (!flags.has('limit')) return fallback
+  const value = Number(flag('limit'))
+  if (!Number.isInteger(value) || value < 1) usage('--limit needs a whole number from 1')
+  return value
+}
+
+/**
+ * One page as search and similar print it.
+ * @param page - the page.
+ * @returns `path — title (type, stage, reviewed or not)`.
+ */
+function pageLine(page: { readonly path: string, readonly title: string, readonly type: string, readonly stage?: string, readonly reviewed: boolean }): string {
+  return `${page.path} — ${page.title} (${[page.type, page.stage, page.reviewed ? 'reviewed' : 'unreviewed'].filter(part => part !== undefined && part !== '').join(', ')})`
 }
 
 /**

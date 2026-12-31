@@ -62,8 +62,9 @@ writeFileSync(join(hub, 'search-svc', 'ranking.md'), [
   'See also [the draft](/draft.md).',
   '',
 ].join('\n'))
-writeFileSync(join(hub, 'search-svc', 'draft.md'), '---\ntype: Concept\ntitle: Query rewriting\ndescription: Synonyms and spelling fixes\nstatus: draft\nupdated: 2026-12-01\n---\n\n# Query rewriting\n\nBack to [ranking](/ranking.md).\n')
+writeFileSync(join(hub, 'search-svc', 'draft.md'), '---\ntype: Concept\ntitle: Query rewriting\ndescription: Synonyms and spelling fixes\nstatus: draft\nupdated: 2026-12-01\n---\n\n# Query rewriting\n\nThe QueryRewriter class does it. Back to [ranking](/ranking.md).\n')
 writeFileSync(join(hub, 'search-svc', 'old.md'), '---\ntype: Concept\ntitle: Legacy ranking\ndescription: The old ranker\nstatus: deprecated\nupdated: 2026-01-01\n---\n\n# Legacy ranking\n\nRanking by recency only.\n')
+writeFileSync(join(hub, 'search-svc', 'scorer.md'), '---\ntype: Concept\ntitle: Scorer\ndescription: Renamed\nstatus: deprecated\nsuperseded_by: ranking.md\n---\n\n# Scorer\n\nMoved.\n')
 writeFileSync(join(hub, 'secret.md'), 'not part of any bundle\n')
 writeFileSync(join(hub, 'AGENTS.md'), [
   '# Team wiki hub',
@@ -134,7 +135,7 @@ check(list.body.result.tools.every(item => item.annotations.readOnlyHint === tru
 
 const projects = (await tool('list_projects')).structuredContent
 check(projects.projects.length === 2 && projects.projects[1].name === 'Search', `projects: ${JSON.stringify(projects)}`)
-check(projects.projects[1].pages === 3 && projects.projects[1].reviewed === 1, `search-svc counts: ${JSON.stringify(projects.projects[1])}`)
+check(projects.projects[1].pages === 4 && projects.projects[1].reviewed === 1, `search-svc counts: ${JSON.stringify(projects.projects[1])}`)
 check(projects.commit === 'c0ffee1', 'list_projects reports the synced commit')
 
 // search: CJK, trust, deprecated filtered, project filter
@@ -146,6 +147,11 @@ const ranking = (await tool('search', { query: 'ranking', project: 'search' })).
 check(ranking.every(hit => hit.project === 'Search') && !ranking.some(hit => hit.path === '/old.md'), `deprecated hidden: ${JSON.stringify(ranking.map(hit => hit.path))}`)
 const withOld = (await tool('search', { query: 'ranking', project: 'Search', include_deprecated: true })).structuredContent.results
 check(withOld.some(hit => hit.path === '/old.md' && hit.trust.flags.includes('deprecated')), 'include_deprecated returns deprecated pages, flagged')
+const part = (await tool('search', { query: 'rewriter' })).structuredContent.results
+check(part.length === 1 && part[0].path === '/draft.md' && part[0].snippet.includes('QueryRewriter'), `a part of a code name finds the page: ${JSON.stringify(part)}`)
+const renamed = (await tool('search', { query: 'scorer' })).structuredContent.results
+check(renamed.length === 1 && renamed[0].path === '/ranking.md' && renamed[0].replaces?.[0] === '/scorer.md', `a deprecated page brings up its replacement: ${JSON.stringify(renamed)}`)
+check((await tool('search', { query: 'scorer', project: 'Payments' })).structuredContent.results.length === 0, 'filters apply to the replacement')
 const drafts = (await tool('search', { query: 'query rewriting' })).structuredContent.results
 check(drafts[0]?.path === '/draft.md' && drafts[0].trust.flags.includes('draft') && drafts[0].trust.flags.includes('unreviewed'), `draft flags: ${JSON.stringify(drafts[0])}`)
 const reviewedOnly = (await tool('search', { query: 'ranking rewriting', reviewed_only: true })).structuredContent.results

@@ -23,10 +23,10 @@ import { list, parsePage, text } from '../host/frontmatter.ts'
 import { parseRegistry } from '../host/registry.ts'
 import { reviewState, sourceEntries, type ReviewState, type SourceRef } from '../host/review.ts'
 import { pageStage, type PageStage } from '../host/stage.ts'
+import { Bm25, followReplacements, snippet, trustWeight } from '../okf/search.ts'
 import { freshness } from '../okf/time.ts'
 import { conceptFiles, lint, resolveTarget, type LintReport } from '../okf/toolchain.ts'
 import { extractTarGz, snapshotDir } from './archive.ts'
-import { Bm25, snippet } from './search.ts'
 
 /** The sync stamp the CI job leaves at the hub root. */
 export const STAMP_FILE = '.wiki-sync.json'
@@ -54,6 +54,8 @@ export interface Page {
   readonly tags: string[]
   readonly status: string
   readonly stage?: PageStage
+  /** Absolute path of the page its `superseded_by` names, inside the same bundle. */
+  readonly supersededBy?: string
   readonly review: ReviewState
   readonly freshness: 'fresh' | 'stale' | 'malformed'
   readonly staleAfter?: string
@@ -78,6 +80,8 @@ export interface Hit {
   readonly page: Page
   readonly score: number
   readonly snippet: string
+  /** The deprecated or archived pages it replaces that match the query. */
+  readonly replaces: readonly string[]
 }
 
 /**
@@ -179,6 +183,8 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
   const tags = list(parsed.meta, 'tags')
   const stage = pageStage({ status, lifecycle, tags, path })
   const staleAfter = text(parsed.meta, 'stale_after')
+  const superseded = text(parsed.meta, 'superseded_by')
+  const supersededBy = superseded === undefined ? undefined : resolveTarget(superseded, file, project.root)
   const links = new Set<string>()
   const prose = parsed.body.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '')
   for (const match of prose.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
@@ -195,6 +201,7 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
     tags,
     status,
     ...stage === undefined ? {} : { stage },
+    ...supersededBy === undefined || !inside(supersededBy, project.root) ? {} : { supersededBy },
     review: reviewState(source),
     freshness: freshness(staleAfter, now),
     ...staleAfter === undefined ? {} : { staleAfter },
@@ -248,7 +255,7 @@ export class Snapshot {
         this.backlinks.set(key, set)
       }
     }
-    this.index = new Bm25(this.pages.map(page => ({ title: page.title, description: page.description, tags: page.tags, path: page.path, body: page.body })))
+    this.index = new Bm25(this.pages)
     this.loadedAt = new Date(now).toISOString()
   }
 
@@ -267,28 +274,25 @@ export class Snapshot {
   }
 
   /**
-   * Search the pages.
+   * Search the pages. A deprecated page that matches brings up the page that replaced it.
    * @param query - the query.
    * @param options - filters.
    * @returns the best hits, best first.
    */
   search(query: string, options: SearchOptions = {}): Hit[] {
-    const scores = this.index.scores(query)
+    const { scores, replaced } = followReplacements(this.pages, this.index.scores(query))
     const project = options.project === undefined || options.project === '' ? undefined : this.project(options.project)
     const type = options.type?.trim().toLowerCase()
     const hits: Hit[] = []
     this.pages.forEach((page, index) => {
-      let score = scores[index] ?? 0
+      const score = scores[index] ?? 0
       if (score <= 0) return
       if (project !== undefined && page.project !== project.name) return
       if (type !== undefined && type !== '' && page.type.toLowerCase() !== type) return
       const retired = page.stage === 'deprecated' || page.stage === 'archived'
       if (retired && options.includeDeprecated !== true) return
       if (options.reviewedOnly === true && page.review.state !== 'reviewed') return
-      // Prefer what a person has checked; push retired pages down.
-      if (page.review.state === 'reviewed') score *= 1.15
-      if (retired) score *= 0.5
-      hits.push({ page, score, snippet: snippet(page.body, query) })
+      hits.push({ page, score: score * trustWeight(page.review.state === 'reviewed', retired), snippet: snippet(page.body, query), replaces: (replaced.get(page) ?? []).map(old => old.path) })
     })
     return hits.sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(options.limit ?? 10, 50)))
   }

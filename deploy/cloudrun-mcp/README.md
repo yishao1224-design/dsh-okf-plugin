@@ -31,7 +31,7 @@ without asking for confirmation each time.
 | Tool | What it does |
 |---|---|
 | `list_projects` | Projects from the hub's AGENTS.md registry: summary, owner, code repo, page / reviewed / overdue counts. |
-| `search` | BM25 keyword search (Chinese and Japanese via character bigrams) over titles, descriptions, tags and text. Filters: `project`, `type`, `reviewed_only`, `include_deprecated`. Every hit carries its trust. |
+| `search` | BM25 keyword search (Chinese and Japanese via character bigrams) over titles, descriptions, tags, headings and text; a part of a code name finds the whole (`Workbench` finds `WikiWorkbench`). Filters: `project`, `type`, `reviewed_only`, `include_deprecated`. Every hit carries its trust. A deprecated page that matches brings up the page that replaced it, with the old one in `replaces`. |
 | `read_page` | One page: frontmatter, trust, body, links out and backlinks, and a GitHub link at the synced commit. Also reads a bundle's `index.md`, `SCHEMA.md`, `log.md`. |
 | `get_sources` | The page's `sources` entries: URLs, code files pinned to a commit, files kept in the bundle. |
 | `lint` | `okf.js lint` for one project, or a summary of all. |
