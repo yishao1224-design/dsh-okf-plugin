@@ -62,7 +62,7 @@ writeFileSync(join(hub, 'search-svc', 'ranking.md'), [
   'See also [the draft](/draft.md).',
   '',
 ].join('\n'))
-writeFileSync(join(hub, 'search-svc', 'draft.md'), '---\ntype: Concept\ntitle: Query rewriting\ndescription: Synonyms and spelling fixes\nstatus: draft\nupdated: 2026-12-01\n---\n\n# Query rewriting\n\nBack to [ranking](/ranking.md).\n')
+writeFileSync(join(hub, 'search-svc', 'draft.md'), '---\ntype: Concept\ntitle: Query rewriting\ndescription: Synonyms and spelling fixes\nstatus: draft\nupdated: 2026-12-01\n---\n\n# Query rewriting\n\nThe QueryRewriter class does it. Back to [ranking](/ranking.md).\n')
 writeFileSync(join(hub, 'search-svc', 'old.md'), '---\ntype: Concept\ntitle: Legacy ranking\ndescription: The old ranker\nstatus: deprecated\nupdated: 2026-01-01\n---\n\n# Legacy ranking\n\nRanking by recency only.\n')
 writeFileSync(join(hub, 'secret.md'), 'not part of any bundle\n')
 writeFileSync(join(hub, 'AGENTS.md'), [
@@ -146,6 +146,8 @@ const ranking = (await tool('search', { query: 'ranking', project: 'search' })).
 check(ranking.every(hit => hit.project === 'Search') && !ranking.some(hit => hit.path === '/old.md'), `deprecated hidden: ${JSON.stringify(ranking.map(hit => hit.path))}`)
 const withOld = (await tool('search', { query: 'ranking', project: 'Search', include_deprecated: true })).structuredContent.results
 check(withOld.some(hit => hit.path === '/old.md' && hit.trust.flags.includes('deprecated')), 'include_deprecated returns deprecated pages, flagged')
+const part = (await tool('search', { query: 'rewriter' })).structuredContent.results
+check(part.length === 1 && part[0].path === '/draft.md' && part[0].snippet.includes('QueryRewriter'), `a part of a code name finds the page: ${JSON.stringify(part)}`)
 const drafts = (await tool('search', { query: 'query rewriting' })).structuredContent.results
 check(drafts[0]?.path === '/draft.md' && drafts[0].trust.flags.includes('draft') && drafts[0].trust.flags.includes('unreviewed'), `draft flags: ${JSON.stringify(drafts[0])}`)
 const reviewedOnly = (await tool('search', { query: 'ranking rewriting', reviewed_only: true })).structuredContent.results

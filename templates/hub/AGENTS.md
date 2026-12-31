@@ -8,8 +8,11 @@ project's code repository are pointed here by that repository's own AGENTS.md.
 
 1. Find the project in the registry, then read `<Bundle>/SCHEMA.md`, `<Bundle>/index.md`
    and the newest entries of `<Bundle>/log.md` before you change anything.
-   Update an existing page rather than writing a duplicate.
-2. **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
+   Update an existing page rather than writing a duplicate: before every new page, run
+   `node scripts/okf.js similar "<planned title>" --bundle <Bundle>` and read the pages it
+   marks `SAME NAME` or `SIMILAR`. Write a new page only when none of them covers it.
+2. **Find** pages by keyword with `node scripts/okf.js search "<words>" --bundle <Bundle>`.
+   **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
    it reports each page's trust tier, status and freshness.
    It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
 3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
@@ -38,6 +41,9 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   `okf-generate` do not apply here. Never make up a type: when none fits, ask the
   person, and add a new type to the registry only after they agree, before any page
   uses it. `okf.js lint` fails on an unlisted type.
+- When readers also know a page's subject by another name (an abbreviation, a code name,
+  the name in another language), list it: `aliases: [<name>, …]`. Search and the
+  duplicate check use it.
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
 - **No captures in git.** Cite every source by its URL in the page's `sources[].resource`

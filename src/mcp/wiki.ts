@@ -23,10 +23,10 @@ import { list, parsePage, text } from '../host/frontmatter.ts'
 import { parseRegistry } from '../host/registry.ts'
 import { reviewState, sourceEntries, type ReviewState, type SourceRef } from '../host/review.ts'
 import { pageStage, type PageStage } from '../host/stage.ts'
+import { Bm25, snippet, trustWeight } from '../okf/search.ts'
 import { freshness } from '../okf/time.ts'
 import { conceptFiles, lint, resolveTarget, type LintReport } from '../okf/toolchain.ts'
 import { extractTarGz, snapshotDir } from './archive.ts'
-import { Bm25, snippet } from './search.ts'
 
 /** The sync stamp the CI job leaves at the hub root. */
 export const STAMP_FILE = '.wiki-sync.json'
@@ -49,6 +49,7 @@ export interface Page {
   readonly path: string
   readonly file: string
   readonly title: string
+  readonly aliases: string[]
   readonly description: string
   readonly type: string
   readonly tags: string[]
@@ -190,6 +191,7 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
     path,
     file,
     title: text(parsed.meta, 'title') ?? /^#\s+(.+)$/m.exec(parsed.body)?.[1]?.trim() ?? path,
+    aliases: list(parsed.meta, 'aliases'),
     description: text(parsed.meta, 'description') ?? '',
     type,
     tags,
@@ -248,7 +250,7 @@ export class Snapshot {
         this.backlinks.set(key, set)
       }
     }
-    this.index = new Bm25(this.pages.map(page => ({ title: page.title, description: page.description, tags: page.tags, path: page.path, body: page.body })))
+    this.index = new Bm25(this.pages)
     this.loadedAt = new Date(now).toISOString()
   }
 
@@ -278,17 +280,14 @@ export class Snapshot {
     const type = options.type?.trim().toLowerCase()
     const hits: Hit[] = []
     this.pages.forEach((page, index) => {
-      let score = scores[index] ?? 0
+      const score = scores[index] ?? 0
       if (score <= 0) return
       if (project !== undefined && page.project !== project.name) return
       if (type !== undefined && type !== '' && page.type.toLowerCase() !== type) return
       const retired = page.stage === 'deprecated' || page.stage === 'archived'
       if (retired && options.includeDeprecated !== true) return
       if (options.reviewedOnly === true && page.review.state !== 'reviewed') return
-      // Prefer what a person has checked; push retired pages down.
-      if (page.review.state === 'reviewed') score *= 1.15
-      if (retired) score *= 0.5
-      hits.push({ page, score, snippet: snippet(page.body, query) })
+      hits.push({ page, score: score * trustWeight(page.review.state === 'reviewed', retired), snippet: snippet(page.body, query) })
     })
     return hits.sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(options.limit ?? 10, 50)))
   }

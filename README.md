@@ -298,6 +298,8 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 |---|---|
 | `init [--name N] [--description D]` | Lay out a new bundle (SCHEMA.md, index.md, log.md, `sources/`); pages start at the root |
 | `lint [--official] [--python P] [--validator V]` | Project rules (frontmatter, status, deprecation, `stale_after`, sources and footnotes, tags, links, orphans (warning: no other page's body links to it; `index.md` and `log.md` do not count), dead ends (info: a page that links to no other page); no minimum link count, drift, index/log shape); `--official` adds the official `validate.py` findings (needs Python 3.9+ and PyYAML) |
+| `search "QUERY" [--type T] [--limit N] [--deprecated]` | Keyword search (BM25, the MCP server's own ranking). Title and `aliases:` weigh ×3; description, tags and headings ×2; path and text ×1. A part of a code name finds the whole (`Workbench` finds `WikiWorkbench`), and Chinese and Japanese work without a dictionary. Retired pages are left out and counted unless `--deprecated` |
+| `similar "TITLE" [--limit N]` | The duplicate check to run before writing a new page. `SAME NAME`: a page's title, alias or file name is the planned title (case, spacing and punctuation ignored); `SIMILAR`: they share much of their wording; `related`: only the text mentions it. It compares words, not meaning, so a synonym is found only when it is listed in `aliases:`. Retired pages count too. Always exits 0: the agent decides after reading the pages, and every set of agent rules tells it to |
 | `index` | Regenerate the index files: each lists only its own folder (its pages and kept-as-is files, then its subfolders linked to their own `index.md`); the root one keeps its frontmatter (`okf_version`, title, description, license), the others have none |
 | `move FROM TO` | Move a page (`TO` ending in `/` keeps its name) and repoint every link and path field to it |
 | `links` | Expand `[[slug]]` shorthand to file-relative links |
@@ -308,7 +310,7 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 
 ## Team wiki MCP server
 
-`lib/wiki-mcp.js` is a read-only [MCP](https://modelcontextprotocol.io) server over a team wiki hub, so agents outside DSH (Gemini Enterprise, Claude Code, Gemini CLI, Copilot) can use the same wikis. Five tools: `list_projects`, `search` (BM25, Chinese/Japanese included), `read_page`, `get_sources`, `lint`; every page comes with its trust (reviewed or not, stage, overdue). It reuses the plugin's own registry, frontmatter, review-state and lint code, and imports only Node built-ins.
+`lib/wiki-mcp.js` is a read-only [MCP](https://modelcontextprotocol.io) server over a team wiki hub, so agents outside DSH (Gemini Enterprise, Claude Code, Gemini CLI, Copilot) can use the same wikis. Five tools: `list_projects`, `search` (BM25, Chinese/Japanese included, the same as `okf.js search`), `read_page`, `get_sources`, `lint`; every page comes with its trust (reviewed or not, stage, overdue). It reuses the plugin's own registry, frontmatter, review-state and lint code, and imports only Node built-ins.
 
 It runs as a team service on Cloud Run (Streamable HTTP, Cloud Run IAM), fed by `examples/wiki-sync-to-gcs.yml` in the hub, or locally over stdio against a clone:
 
@@ -386,7 +388,7 @@ dsh-okf-plugin/
 │   │   ├── azure.ts      # the same calls for Azure DevOps (pull requests, tags, statuses, auto-complete)
 │   │   └── run.ts        # git child processes with the token header
 │   ├── check-pr.ts       # CI checker -> lib/check-pr.js
-│   ├── mcp/              # team wiki MCP server -> lib/wiki-mcp.js (server, tools, wiki snapshot, BM25, tar.gz)
+│   ├── mcp/              # team wiki MCP server -> lib/wiki-mcp.js (server, tools, wiki snapshot, tar.gz)
 │   ├── types/
 │   │   ├── okf.ts        # records and routes shared by both halves
 │   │   └── contract.ts   # vendored copy of the Harness contract faces used
@@ -431,7 +433,7 @@ npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, repos-smoke, ado-s
 - **Remote parsing:** GitHub and Azure DevOps URL forms, and redaction.
 - **Browser half:** the registrations, the shared store, the chip and dialog markup, the offline state, and the markdown safety rules (raw HTML renders as text, no `javascript:` hrefs, external links open with `noopener`).
 
-**`scripts/okf-smoke.mjs`** runs `lib/okf.js`: init, links, index keeping the root frontmatter, log, lint (clean, then project-rule errors, a page without frontmatter only warned, an overdue review), the official validator when Python and PyYAML are there, drift catching a moved file (`blob:`) and changed or missing files (`sha256:`, a `sources/` file and a `file:` URL, without git), lint warning on unpinned local sources, and migrate on the v0.2 fixture (dry run, idempotent, lints clean after).
+**`scripts/okf-smoke.mjs`** runs `lib/okf.js`: init, links, index keeping the root frontmatter, log, lint (clean, then project-rule errors, a page without frontmatter only warned, an overdue review), the official validator when Python and PyYAML are there, drift catching a moved file (`blob:`) and changed or missing files (`sha256:`, a `sources/` file and a `file:` URL, without git), lint warning on unpinned local sources, search (code names split, aliases and headings weighted, Chinese, retired pages left out), similar (same name, similar, related, none), and migrate on the v0.2 fixture (dry run, idempotent, lints clean after).
 
 **`scripts/team-smoke.mjs`** uses the fixture bundle in `scripts/fixtures/bundle/`. A bare repository with `okf/payments` (that bundle, one page stamped reviewed by `alice`) plays the team wiki; git reaches it under a GitHub URL through `url.<file>.insteadOf`, and a local HTTP server stands in for the GitHub API. It covers connect, review counts, Preview, Maintain (and reuse), the team rules in the prompt context, Open pull request (an eligible new page with its `index.md`/`log.md` lines and a stray change left out; then a reviewed page edited without reset, which is reset and needs a person; then a lint failure that commits nothing), the PR list and its verdicts, `lib/check-pr.js` agreeing in both cases, New project wiki followed by Open pull request for its setup, and a merge that closes the workspace so Maintain starts fresh.
 
