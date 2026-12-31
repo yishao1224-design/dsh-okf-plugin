@@ -27,7 +27,7 @@ Your agent may not load `skills/` on its own, so open the file.
    it reports each page's trust tier, status and freshness.
    It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
 3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
-   `<Bundle>/SCHEMA.md` (page types, tags, review cycle and Team rules) on top of it.
+   `<Bundle>/SCHEMA.md` (page types, properties, tags, review cycle and Team rules) on top of it.
    A new project starts with `node scripts/okf.js new-project`, which lays out its bundle
    and registers it (see `skills/wiki-new-project/`); then fill it in with okf-generate.
 4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
@@ -52,6 +52,18 @@ Your agent may not load `skills/` on its own, so open the file.
   `okf-generate` do not apply here. Never make up a type: when none fits, ask the
   person, and add a new type to the registry only after they agree, before any page
   uses it. `okf.js lint` fails on an unlisted type.
+- **Properties come from the registry too.** Besides the frontmatter properties OKF v0.3
+  defines, a page carries only those in the bundle's `SCHEMA.md` *Property registry*, on
+  the page types it names; `okf-generate`'s freedom to add extension keys does not apply
+  here. Never make up a property. Facts about the subject (versions, sizes, endpoints,
+  states) go in the body, in a table when there are several, each cited. When a property
+  is really needed, ask the person, and add it to the registry only after they agree,
+  before any page uses it. `okf.js lint` fails on an unlisted property.
+  - A bundle whose `SCHEMA.md` has no *Property registry* yet follows the same rule; lint
+    only warns there. When a person asks you to add one, first show them the properties lint
+    warns about: each is either registered or moved into the page's body. Then add a
+    `# Property registry` section with a table `| property | types | meaning |` (the property
+    in backticks; types is `any` or the page types it is for).
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
 - **No captures in git.** Cite every source by its URL in the page's `sources[].resource`

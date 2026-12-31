@@ -70,6 +70,7 @@ try {
   run('only published/', () => put('published/Projects/alpha.md', '# Alpha\n'), { status: 0, linted: [] })
   run('a good change, beside a wiki broken on main', () => put('alpha/log.md', `${readFileSync(join(hub, 'alpha/log.md'), 'utf8')}\n`), { status: 0, linted: ['alpha'] })
   run('a broken page', () => put('alpha/bad.md', BROKEN), { status: 1, linted: ['alpha'], says: 'Lint failed for the project wiki alpha' })
+  run('a page with a made-up property', () => put('alpha/bad.md', BROKEN.replace('Nonsense', 'Entity').replace('status: draft', 'status: draft\ngpus: 1')), { status: 1, linted: ['alpha'], says: "properties not in SCHEMA.md's property registry: 'gpus'" })
   run('several wikis, the first broken', () => { put('alpha/bad.md', BROKEN); put('beta/log.md', `${readFileSync(join(hub, 'beta/log.md'), 'utf8')}\n`) }, { status: 1, linted: ['alpha', 'beta'] })
   run('a new project', () => { okf('init', '--bundle', 'gamma', '--name', 'gamma'); put('AGENTS.md', registry(['alpha', 'beta', 'legacy', 'gamma'])) }, { status: 0, linted: ['gamma'] })
   run('a new broken project the registry does not list', () => { okf('init', '--bundle', 'delta', '--name', 'delta'); put('delta/bad.md', BROKEN) }, { status: 1, linted: ['delta'] })

@@ -68,7 +68,8 @@ Never edit anything under `.code/`.
    flows); the architecture; one page per main module or service; the data model; how to
    build, run, test and deploy it, with the exact commands; pitfalls and open questions.
    With several repositories, also say which does what and how they call each other.
-3. Every type comes from `SCHEMA.md`'s registry. If none fits, ask the person.
+3. Every type and frontmatter property comes from `SCHEMA.md`'s registries. If none fits, ask
+   the person. Versions, sizes, endpoints and states go in the body, not in the frontmatter.
 4. If that makes more than about 20 pages, propose topic folders in `SCHEMA.md` first.
 
 Say what you could not find out instead of guessing.

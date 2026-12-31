@@ -43,8 +43,8 @@ run it again. Pass on any `note:` it prints that the person should decide.
 ## 4. Fill in SCHEMA.md
 
 In `<folder>/SCHEMA.md`, write the **Domain** paragraph (what the wiki covers, for whom, from
-which sources) and the tags the project needs. Leave the type registry as it is: a new type
-needs the person's agreement. Leave *Folders* empty while the wiki is small.
+which sources) and the tags the project needs. Leave the type and property registries as they
+are: a new type or property needs the person's agreement. Leave *Folders* empty while the wiki is small.
 
 ## 5. Write the first pages
 
