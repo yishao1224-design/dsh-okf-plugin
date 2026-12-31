@@ -132,6 +132,7 @@ team-wiki/
 ├── AGENTS.md              project registry + rules for agents
 ├── scripts/okf.js         shared toolchain (the plugin's lib/okf.js)
 ├── skills/okf-*           the official okf-generate / okf-consume skills
+├── skills/wiki-*          the hub's workflows for agents without DSH: sync from code, new project, review
 ├── payments/              one OKF bundle per project (SCHEMA.md, index.md, log.md, concepts/, sources/ …)
 ├── ledger/
 └── published/Projects/    what kb-publish rendered, synced to the Azure DevOps wiki's Projects/ section
@@ -225,7 +226,9 @@ What DSH's scheduler does and does not do (DSH 0.2.1): reminders run only while 
 
 A published change always needs a person, so the pull request is never auto-merged.
 
-**A hub without the toolchain, or with an outdated one.** `scripts/okf.js` carries a `TOOLCHAIN_VERSION` (a date; `node scripts/okf.js version` prints it). When the hub's base branch has no `scripts/okf.js`, or an older one, each round's workspace gets the plugin's hub template (`scripts/okf.js`, the pinned official skills under `skills/`, `.github/wiki/check-pr.js` and the example workflows) when the round opens and again at Open pull request, and the pull request carries it with a note naming both versions; like any change outside the wiki folder it needs a person once. The hub's `AGENTS.md` rules (the text above `## Project registry`: how to answer, write, review, curate and open pull requests) are replaced by the template's at the same time; the registry is kept. A hub still on `scripts/okf.py` also gets it removed. A hub copy that is the same version or newer is never touched. So updating the plugin (`git pull`) is enough: the next Maintain or Sync brings each hub up to date. Existing wikis move to OKF 0.3 with `node scripts/okf.js migrate --bundle <folder>` in a maintenance round.
+**A hub without the toolchain, or with an outdated one.** `scripts/okf.js` carries a `TOOLCHAIN_VERSION` (a date; `node scripts/okf.js version` prints it). When the hub's base branch has no `scripts/okf.js`, or an older one, each round's workspace gets the plugin's hub template (`scripts/okf.js`, the skills under `skills/` (the pinned official ones and the hub's `wiki-*`), `.github/wiki/check-pr.js` and the example workflows) when the round opens and again at Open pull request, and the pull request carries it with a note naming both versions; like any change outside the wiki folder it needs a person once. The hub's `AGENTS.md` rules (the text above `## Project registry`: how to answer, write, review, curate and open pull requests) are replaced by the template's at the same time; the registry is kept. A hub still on `scripts/okf.py` also gets it removed. A hub copy that is the same version or newer is never touched. So updating the plugin (`git pull`) is enough: the next Maintain or Sync brings each hub up to date. Existing wikis move to OKF 0.3 with `node scripts/okf.js migrate --bundle <folder>` in a maintenance round.
+
+**Other agents run the same workflows.** `templates/hub/skills/` holds three skills for agents that work in a clone of the hub without DSH (GitHub Copilot, Claude Code, Codex): `wiki-sync-from-code`, `wiki-new-project` and `wiki-review`. They land in the hub's `skills/`, and its `AGENTS.md` lists them under *Workflows*, since agents do not load that folder on their own. The error-prone steps are `okf.js` commands (see [The toolchain](#the-toolchain-libokfjs)) that share their code with Sync from code, New project wiki and Mark reviewed, so a hub can be maintained from both sides. DSH sessions are not offered these skills: they have the buttons and tools.
 
 **Publishing to the Azure DevOps wiki.** `examples/wiki-publish-to-ado.yml` runs when a merge to `main` changes `published/Projects/**`. It clones the existing ADO wiki repository (`vars.ADO_WIKI_REPO`, branch `vars.ADO_WIKI_BRANCH`, default `wikiMaster`) with `secrets.ADO_WIKI_PAT`, mirrors `published/Projects/` into its `Projects/` folder, and pushes. It refuses to commit if anything outside `Projects/` changed, so hand-written wiki pages are never touched. Since every change under `published/` needs a person, nothing reaches the ADO wiki without a review.
 
@@ -308,6 +311,11 @@ A page cites what it rests on in its `sources` frontmatter, each by its URL (a r
 | `log "<Verb>: message"` | Add a dated `log.md` entry, newest first |
 | `drift [--hash FILE \| --sha256 FILE]` | Report pinned sources whose file changed or is missing: `blob:` (git blob sha, needs git) and `sha256:` (hash of the bytes, no git); `--hash` prints a file's `blob:` pin, `--sha256` its `sha256:` pin |
 | `migrate [--dry-run]` | Bring a v0.2 bundle (or one with `lifecycle:` keys) to OKF 0.3, and replace capture pages with their URL |
+| `new-project --name N [--repo URL]… [--owner W] [--summary T] [--folder F]` | In a hub: lay out a project's bundle and add its registry row. Refuses a taken name or folder, a URL with a password, and a reserved folder, and then changes nothing |
+| `sync-status` | In a hub: check each of the project's repositories out under `.code/` (git-ignored, with the Git login on the machine), compare it with the commit the wiki records, and list commits, changed files and the pages citing them. A repository without a usable recorded commit is `NEW`; one that cannot be read is named and the exit code is 1 |
+| `sync-record` | Then: add the **Sync** entries to `log.md`, for exactly the commits `sync-status` reported. Refused when the log has moved since |
+| `review-queue` | The pages waiting for a person: to check again (`needs-review`, a passed `stale_after`, a moved pinned source), and not reviewed yet |
+| `mark-reviewed PAGE… --by ID [--stale-after DATE]` | Record a person's review, as Mark reviewed does. All the pages or none; refuses retired pages and a `generated.at` in the future |
 | `version` | Print `TOOLCHAIN_VERSION` and the OKF version |
 
 ## Team wiki MCP server
@@ -369,6 +377,7 @@ dsh-okf-plugin/
 │   ├── wiki-lint.yml      # CI: lints every pull request of the team wiki repository
 │   ├── wiki-auto-merge.yml # CI: merges the eligible ones
 │   └── wiki-sync-to-gcs.yml# hub → Cloud Storage, for the MCP server
+├── templates/hub/        # what Set up the hub writes: AGENTS.md rules and the hub's own skills (skills/wiki-*)
 ├── deploy/cloudrun-mcp/  # Dockerfile, deploy.sh and guide for the MCP server on Cloud Run
 ├── src/
 │   ├── index.ts          # Host: /api/okf/* routes, prompt context, Team Wiki tools
@@ -390,6 +399,7 @@ dsh-okf-plugin/
 │   │   ├── azure.ts      # the same calls for Azure DevOps (pull requests, tags, statuses, auto-complete)
 │   │   └── run.ts        # git child processes with the token header
 │   ├── check-pr.ts       # CI checker -> lib/check-pr.js
+│   ├── okf/              # okf.js -> lib/okf.js (cli, toolchain, search, hub.ts: the hub workflows, sync.ts: recorded commits, shared with team.ts)
 │   ├── mcp/              # team wiki MCP server -> lib/wiki-mcp.js (server, tools, wiki snapshot, tar.gz)
 │   ├── types/
 │   │   ├── okf.ts        # records and routes shared by both halves
@@ -407,6 +417,7 @@ dsh-okf-plugin/
     ├── smoke.mjs         # both halves end to end, no Harness needed
     ├── team-smoke.mjs    # the Team Wiki end to end against a bare repo + a fake GitHub API
     ├── repos-smoke.mjs   # projects with several code repositories
+    ├── workflow-smoke.mjs# the hub's wiki-* skills' commands, without DSH
     ├── ado-smoke.mjs     # the same against a fake Azure DevOps API
     ├── mcp-smoke.mjs     # the MCP server over HTTP and stdio, plain folder and synced archives
     ├── harness-check.mjs # against DSH's real SystemPrompt + ToolRuntime (needs a checkout)
@@ -419,7 +430,7 @@ dsh-okf-plugin/
 npm install
 npm run typecheck
 npm run build      # -> lib/index.js + lib/client.js + lib/check-pr.js + lib/okf.js + lib/wiki-mcp.js
-npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, repos-smoke, ado-smoke, mcp-smoke
+npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, repos-smoke, workflow-smoke, ado-smoke, mcp-smoke
 ```
 
 `lib/` is committed on purpose. The profile installs the package as it is, with no build toolchain. The Host artifact may import only Node built-ins, and `build.mjs` fails if it imports anything else.
@@ -442,6 +453,8 @@ npm run smoke      # smoke, okf-smoke, team-smoke, hub-smoke, repos-smoke, ado-s
 **`scripts/hub-smoke.mjs`** covers the hub layout on a GitHub Enterprise host (`github.acme.com`, API under `/api/v3`): the registry drives the project list (summary, owner, repo link, a registered but missing folder, publish status), a new page is eligible, a change under `published/Projects/Payments/` goes in the same pull request and needs a person while another project's published page is left out, New project wiki opens no pull request by itself and its first Open pull request carries a registry row (with `|` escaped), with the bundled okf-generate the new folder gets a `/okf-generate` prompt, a hub still on `okf.py` gets the new toolchain and rules, a registered name is refused, a local knowledge base moved in whole (migrated, tools left out, logged, registered, the local folder untouched; unknown or Team Wiki entries refused), Publish (into the same pull request, the landing page and folder pages, review lines, rewritten links, a stale published page removed, another project's left alone, an unchanged bundle proposing nothing), and `lib/check-pr.js` maps every case through the registry. The model tools run there too, as an automation task would call them from the payments workspace: an unknown folder is refused with the choices, `wiki_sync_from_code` answers up to date, then after a code commit answers the task (commits, changed file, the page citing it), Initialize and each sync record `code_commit` in a log.md **Sync** entry and leave SCHEMA.md alone, a wiki whose `code_commit` is still in SCHEMA.md syncs from it and loses those keys, `wiki_open_pr` updates the round's pull request with the new entry, a second call updates the same one, unknown arguments are refused, and with two project wikis a call outside any workspace asks for the folder while one from the payments workspace finds it. `wiki_pr_draft` refuses a title alone, saves the agent's title and summary (the changes route returns it beside the built one), marks it out of date after a later page edit (Open pull request then does not use it), and once written again is what Open pull request without text puts in the pull request, still current after the toolchain touched the pages. The real Open pull request dialog then runs under `react-test-renderer` with a session's `inputActions` stub: it prefills the agent's summary, leaves a message box holding unsent text alone, sends the prompt to the agent with **Ask the agent again**, waits, fills in what the agent saves with the tool, and goes back to the built text with **Use the built one instead**.
 
 **`scripts/repos-smoke.mjs`** covers projects with several code repositories: adding one to a project that was synced with one, reading only the new one through, comparing each from its own commit, the same path in two repositories, one that cannot be fetched, removing one, New project wiki with two, a project that had none, and someone else's registry change merging meanwhile.
+
+**`scripts/workflow-smoke.mjs`** runs the hub's `wiki-*` skills' commands in a hub made from the template, with no DSH and no token: new-project and its refusals, sync-status and sync-record over two repositories (first read-through, a later change, a log that moved meanwhile, an unreadable repository, rewritten history), review-queue, mark-reviewed and its refusals. It also checks that every command the skills name exists, and that the plugin reads the recorded commits from the result.
 
 **`scripts/ado-smoke.mjs`** runs the pull request side against a fake Azure DevOps API, with the hub under `https://dev.azure.com/acme/Wiki/_git/team-wiki`: connect, Maintain, an eligible pull request (tagged, auto-complete on with squash), the PR list fetched from the source branch with statuses read (latest per context), a reviewed page edited (tag and auto-complete off, title kept), Mark reviewed with the PAT's account as reviewer, and a completed pull request that closes the workspace and moves the base branch clone. Every call is checked for the PAT and `api-version=7.1`.
 

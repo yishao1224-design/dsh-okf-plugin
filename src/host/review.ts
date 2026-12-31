@@ -348,9 +348,15 @@ export function describeReview(review: ReviewState): string {
   return `unreviewed${by}${tier}${life}`
 }
 
-/** Today as `YYYY-MM-DD` in local time. */
-export function today(): string {
-  const now = new Date()
+/** How long a review holds before the page is due for another look, in days. The agent rules (templates/hub/AGENTS.md, knowledge.ts, starter.ts) name it too. */
+export const REVIEW_VALID_DAYS = 182
+
+/**
+ * A day as `YYYY-MM-DD` in local time.
+ * @param now - the day; default today.
+ * @returns the date.
+ */
+export function today(now: Date = new Date()): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }

@@ -525,8 +525,8 @@ function count(value: unknown, fallback: number, name: string): number {
 }
 
 /**
- * The official skills as hub files: `skills/<path>` → the file the plugin ships.
- * @param root - the plugin's `skills/` folder.
+ * Skills as hub files: `skills/<path>` → the file the plugin ships.
+ * @param root - a folder of skills: the official ones, or the hub template's own.
  * @returns repository path → source file.
  */
 function skillFiles(root: string): Record<string, string> {
@@ -606,6 +606,8 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
       files: {
         [okfScript]: fileURLToPath(new URL('./okf.js', import.meta.url)),
         ...skillFiles(skillsRoot),
+        // The hub's own workflow skills (wiki-*): part of the template, and kept up to date like the rest.
+        ...skillFiles(fileURLToPath(new URL('../templates/hub/skills/', import.meta.url))),
         '.github/wiki/check-pr.js': fileURLToPath(new URL('./check-pr.js', import.meta.url)),
         '.github/wiki/workflows/wiki-lint.yml': fileURLToPath(new URL('../examples/wiki-lint.yml', import.meta.url)),
         '.github/wiki/workflows/wiki-auto-merge.yml': fileURLToPath(new URL('../examples/wiki-auto-merge.yml', import.meta.url)),

@@ -22,6 +22,15 @@
 
 import { repoKey } from '../shared/gitweb.ts'
 
+/**
+ * A folder name for a project wiki.
+ * @param value - a name or folder.
+ * @returns lowercase ASCII letters, digits and dashes.
+ */
+export function wikiSlug(value: string): string {
+  return value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+}
+
 /** One registered project. */
 export interface RegistryEntry {
   readonly project: string
@@ -75,7 +84,7 @@ function plain(cell: string, preferUrl = false): string {
 }
 
 /** A git remote: https, ssh:// or scp-style. */
-const REMOTE = /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/
+export const REMOTE = /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/
 
 /**
  * The repositories a Repo cell (or a form field) names.
