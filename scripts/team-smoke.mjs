@@ -16,8 +16,7 @@
  *   PR list with verdicts, New project wiki, a merged PR closing its workspace,
  *   and the built CI checker `lib/check-pr.js`.
  *
- * Needs a build (`npm run build`); the official validator runs when Python
- * has PyYAML. Usage: node scripts/team-smoke.mjs
+ * Needs a build (`npm run build`). Usage: node scripts/team-smoke.mjs
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,7 +31,6 @@ if (!existsSync(join(fixture, 'SCHEMA.md')) || !existsSync(join(root, 'lib', 'ok
   console.error('team-smoke: needs the fixture bundle (scripts/fixtures/bundle) and a build (lib/okf.js).')
   process.exit(2)
 }
-const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-okf-team-')))
 const failures = []
 const check = (condition, message) => { if (!condition) failures.push(message) }
@@ -127,7 +125,7 @@ const libraryDir = join(work, 'library')
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: (c) => { contexts.push(c); return () => {} } }, tools: { register: () => () => {} } }) },
-}, { libraryDir, skills: false, team: { githubApi, python, agentActor: 'dsh/smoke' } })
+}, { libraryDir, skills: false, team: { githubApi, agentActor: 'dsh/smoke' } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)
@@ -199,11 +197,11 @@ check(status.wikis[0].maintainId === record.id && status.maintains.length === 1,
 must(await api('/api/okf/session', { method: 'POST', body: { sessionId: 's-m', bundleId: maintained.entry.id } }), 'select')
 await new Promise((done) => { setTimeout(done, 50) })
 let text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: ws } } } })
-check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: "dsh/smoke"') && text.includes('Never set status: stable') && text.includes('okf-generate') && text.includes('Open pull request') && text.includes('call wiki_pr_draft with a pull request title and a summary of what changed in the content'), `maintain context: ${text.slice(0, 1200)}`)
+check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: "dsh/smoke"') && text.includes('Read SCHEMA.md first') && text.includes('Never mark a page reviewed') && text.includes('okf-generate') && text.includes('Open pull request') && text.includes('call wiki_pr_draft with a pull request title and a summary of what changed in the content'), `maintain context: ${text.slice(0, 1200)}`)
 const wikiPath = maintained.entry.root.slice(ws.length + 1).split(/[\\/]/).join('/')
 check(text.includes(`link a bundle file by its path from the session's workspace, ${wikiPath}/<path> (e.g. [SCHEMA.md](${wikiPath}/SCHEMA.md)), never with a leading /`) && text.includes(`for example ${wikiPath}/concepts/foo.md`), `reply links are workspace-relative: ${text.slice(0, 1600)}`)
 text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: join(work, 'elsewhere') } } } })
-check(text.includes('Do not edit the bundle from this session') && !text.includes('Never set status: stable'), 'outside its workspace the wiki is read-only')
+check(text.includes('Do not edit the bundle from this session') && !text.includes('Read SCHEMA.md first') && !text.includes('Never mark a page reviewed'), 'outside its workspace the wiki is read-only')
 
 // ── Open pull request: a new unreviewed page → eligible ──
 const today = new Date().toISOString().slice(0, 10)

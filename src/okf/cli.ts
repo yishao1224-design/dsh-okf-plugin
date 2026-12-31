@@ -6,10 +6,8 @@
  *     node scripts/okf.js <command> [--bundle DIR] …
  *
  *     init [--name NAME] [--description TEXT]   lay out a new bundle
- *     lint [--official] [--python PY] [--validator FILE]
- *                                              the bundle's conventions; with
- *                                              --official also the official
- *                                              OKF validator (validate.py)
+ *     lint                                     check the bundle against the OKF spec
+ *                                              and its own conventions
  *     search "QUERY" [--type T] [--limit N] [--deprecated]
  *                                              find pages by keyword, best first;
  *                                              a retired page brings up the one that
@@ -26,6 +24,9 @@
  *                                              --hash prints a file's blob pin,
  *                                              --sha256 its sha256 pin
  *     migrate [--dry-run]                      move the bundle to OKF v0.3
+ *     rules [--print]                          bring the Team rules in SCHEMA.md up to
+ *                                              date, leaving the rest of it alone;
+ *                                              --print only shows the current ones
  *     version
  *
  *   In a team wiki hub (see its skills/wiki-*):
@@ -48,11 +49,11 @@
  * sync-status cannot read a repository, 2 on a usage problem.
  */
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { HubError, markPages, newProject, reviewQueue, syncRecord, syncStatus } from './hub.ts'
+import { sharedRules } from './rules.ts'
 import { searchBundle, similarPages } from './search.ts'
-import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
+import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, refreshRules, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
 const [command, ...rest] = process.argv.slice(2)
 const flags = new Map<string, string | true>()
@@ -88,13 +89,18 @@ const flag = (name: string): string | undefined => {
  */
 function usage(message: string): never {
   console.error(`okf.js: ${message}`)
-  console.error('usage: node okf.js <init|lint|search|similar|index|links|log|move|drift|migrate|version|new-project|sync-status|sync-record|review-queue|mark-reviewed> [--bundle DIR] …')
+  console.error('usage: node okf.js <init|lint|search|similar|index|links|log|move|drift|migrate|rules|version|new-project|sync-status|sync-record|review-queue|mark-reviewed> [--bundle DIR] …')
   process.exit(2)
 }
 
 if (command === undefined) usage('no command')
 if (command === 'version' || command === '--version') {
   console.log(`okf.js ${TOOLCHAIN_VERSION} (OKF ${OKF_VERSION})`)
+  process.exit(0)
+}
+
+if (command === 'rules' && flags.has('print')) {
+  console.log(sharedRules())
   process.exit(0)
 }
 
@@ -130,21 +136,9 @@ switch (command) {
     break
   }
   case 'lint': {
+    // `--official`, `--python` and `--validator` once ran validate.py beside lint. Its checks are
+    // part of lint now; the flags still parse, for workflows copied into a hub before that.
     const report = lint(root)
-    const official = flags.has('official')
-    if (official) {
-      const here = dirname(fileURLToPath(import.meta.url))
-      const validator = flag('validator') ?? [join(process.cwd(), 'skills', 'okf-generate', 'scripts', 'validate.py'), join(process.cwd(), '.agents', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'okf-generate', 'scripts', 'validate.py')].find(path => existsSync(path))
-      const python = flag('python') ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
-      const result = validator === undefined ? { ran: false, errors: [], warnings: [], infos: [], skipped: 'no skills/okf-generate/scripts/validate.py found' } : runOfficialValidator(root, validator, python)
-      if (result.ran) {
-        report.errors.push(...result.errors.map(line => `official ${line}`))
-        report.warnings.push(...result.warnings.map(line => `official ${line}`))
-        report.infos.push(...result.infos.map(line => `official ${line}`))
-      } else {
-        report.warnings.push(`official validator skipped: ${result.skipped ?? 'it could not run'} (it needs Python 3.9+ and PyYAML)`)
-      }
-    }
     console.log(formatLint(report))
     process.exit(report.errors.length > 0 ? 1 : 0)
     break
@@ -239,6 +233,18 @@ switch (command) {
     for (const item of changed) console.log(`${dryRun ? 'would migrate' : 'migrated'} ${item.path}: ${item.notes.join(', ')}`)
     console.log(`\nmigrate: ${String(changed.length)} file(s) ${dryRun ? 'to change' : 'changed'}`)
     if (changed.length > 0 && !dryRun) console.log('next: run links, index and lint, then add a log entry')
+    break
+  }
+  case 'rules': {
+    const done = refreshRules(root)
+    if (done === undefined) usage(`no SCHEMA.md in ${root}`)
+    if (done.state === 'current') console.log('rules: the Team rules in SCHEMA.md are up to date')
+    else if (done.state === 'newer') console.log("rules: SCHEMA.md has newer Team rules than this okf.js; left as they are")
+    else {
+      console.log(`rules: ${done.state === 'absent' ? 'added the Team rules to' : 'brought the Team rules up to date in'} SCHEMA.md`)
+      if (done.kept.length > 0) console.log(`  moved to Project rules, because they are not the plugin's:\n${done.kept.map(line => `    ${line}`).join('\n')}`)
+      console.log(`next: read the diff${done.state === 'earlier' ? ' (a change someone made inside one of the old Team rules is not carried over; put it under Project rules)' : ''}, then run lint and add a log entry`)
+    }
     break
   }
   case 'sync-status': {

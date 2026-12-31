@@ -3,7 +3,7 @@
 # Copy to .github/workflows/wiki-auto-merge.yml in the team wiki hub, and
 # lib/check-pr.js from this plugin (dsh-okf) to .github/wiki/check-pr.js.
 # The plugin's Set up the hub does both copies under .github/wiki/, and puts
-# the toolchain at scripts/okf.js and the official OKF skills under skills/.
+# the toolchain at scripts/okf.js.
 # Works on github.com and on GitHub Enterprise (set `runs-on` to your runners).
 #
 # The hub keeps one OKF bundle per project (project-a/, project-b/, …), listed
@@ -46,14 +46,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install the official validator's dependency
-        run: python -m pip install --quiet pyyaml
       - name: Judge the pull request (rules from the base branch) and turn auto-merge on or off
         shell: bash
         env:
@@ -96,13 +91,12 @@ jobs:
           wiki="$(sed -n 's/^wiki=//p' "$tools/output")"
 
           if git show "$BASE:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
-            git show "$BASE:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
-            node "$tools/okf.mjs" lint --bundle "$wiki" --official --validator "$tools/validate.py" || leave_off 1 "lint failed"
+            node "$tools/okf.mjs" lint --bundle "$wiki" || leave_off 1 "lint failed"
           else
             # A hub not yet moved off the retired Python toolchain.
             mkdir -p scripts
             git show "$BASE:scripts/okf.py" > scripts/okf.py
-            python scripts/okf.py lint --bundle "$wiki" || leave_off 1 "lint failed"
+            python3 scripts/okf.py lint --bundle "$wiki" || leave_off 1 "lint failed"
           fi
 
           read_pr

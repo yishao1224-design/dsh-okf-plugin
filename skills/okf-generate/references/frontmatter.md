@@ -1,6 +1,8 @@
 # OKF v0.3 frontmatter fields
 
-This file lists every frontmatter field that OKF v0.3 defines. Section numbers refer to [`SPEC.md`](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md). A producer can add other keys at any level. Name them `x-<producer>-<name>`, because future versions will not define keys that start with `x-`. A consumer keeps unknown keys and does not reject them (section 4.1).
+*Changed by the dsh-okf plugin from the official okf-generate skill.*
+
+This file lists the frontmatter fields that pages here use. Section numbers refer to [`SPEC.md`](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md). OKF lets a producer add other keys. In these bundles a page carries only the fields below and those that the *Property registry* in the bundle's `SCHEMA.md` lists.
 
 ## Syntax (section 4)
 
@@ -15,24 +17,24 @@ This file lists every frontmatter field that OKF v0.3 defines. Section numbers r
 
 | Field | Status | Value |
 |---|---|---|
-| `type` | Required | A short descriptive string, for example `BigQuery Table`, `Metric`, `Playbook`, `Reference`, or `Attested Computation`. No central registry exists. A file without `type` is not a concept. |
+| `type` | Required | A type that the *Type registry* in the bundle's `SCHEMA.md` lists, spelled exactly as listed. A file without `type` is not a concept. |
 | `title` | Optional | The display name. A consumer can derive one from the file name. |
 | `description` | Optional | One sentence. Index files, search snippets, and previews use it. |
-| `resource` | Optional | A URI that identifies the underlying asset. Omit it for an abstract concept. |
-| `tags` | Optional | A YAML list of short strings. A scalar value is one tag. |
+| `resource` | Optional | The URL of the thing that the page describes, such as a repository or a service. Omit it for an idea or a procedure. |
+| `tags` | Optional | A YAML list of short strings from the *Tag taxonomy* in `SCHEMA.md`. A scalar value is one tag. |
 
 ## Provenance (section 5.1)
 
 | Field | Status | Value |
 |---|---|---|
 | `sources` | Optional | A list of source entries. |
-| `sources[].resource` | Required in each entry | A URL, a path in the bundle, or a scope descriptor such as `all queries in BigQuery project acme`. |
+| `sources[].resource` | Required in each entry | A URL, or a path in the bundle or the repository. |
 | `sources[].id` | Required when the body cites the source | A stable key. Footnote labels use it. |
 | `sources[].title` | Optional | The display label. |
 | `sources[].author` | Optional | The actor (section 7) that produced the source. It shows authority. |
-| `sources[].usage_count` | Optional | How often the source was used during `usage_window`. It shows liveness. Compare counts only by order of magnitude. |
 | `sources[].last_modified` | Optional | When the source last changed. It shows recency. |
-| `usage_window` | Required with `usage_count` | A `{ from, to }` pair of timestamps, written next to `sources`. One entry can override it. |
+| `sources[].blob` | Not OKF, read by `okf.js drift` | The git blob hash of a file in the repository, to notice when it changes (`okf.js drift --hash <file>`). |
+| `sources[].sha256` | Not OKF, read by `okf.js drift` | The hash of a file under `sources/` or on this machine (`okf.js drift --sha256 <file>`). |
 
 ## Trust (sections 5.2 and 5.3)
 
@@ -40,7 +42,7 @@ This file lists every frontmatter field that OKF v0.3 defines. Section numbers r
 |---|---|---|
 | `generated` | Optional | `{ by, at }`. It records how the current content was produced. |
 | `generated.by` | Required in `generated` | An actor (section 7). |
-| `generated.at` | Optional | The time of the last change in meaning. A change to format, whitespace, or links does not change it. |
+| `generated.at` | Optional | The time of the last change. It is the page's date. |
 | `verified` | Optional | A list of `{ by, at }` confirmation events. Both keys are required in an event. A single mapping counts as a list with one entry. |
 
 A consumer derives the trust tier from the current events only. An event is current when its `at` is equal to or later than `generated.at`, or when `generated` is absent.
@@ -55,24 +57,9 @@ A consumer derives the trust tier from the current events only. An event is curr
 
 | Field | Status | Value |
 |---|---|---|
-| `status` | Optional | `draft`, `stable`, or `deprecated`. A missing value means `stable`. Any other value means that the concept is not current. |
+| `status` | Write it on every page | `draft`, `stable`, or `deprecated`. A missing value means `stable`. |
 | `superseded_by` | Optional | The path of the concept that replaces this one. It has a meaning only with `status: deprecated`. |
 | `stale_after` | Optional | A timestamp. The concept is stale when the current time is at or after it. A value that does not parse counts as stale. |
-
-## Attested Computation (section 10)
-
-These fields apply to a concept with `type: Attested Computation`.
-
-| Field | Status | Value |
-|---|---|---|
-| `runtime` | Required | How the computation runs, for example `bigquery`, `postgres`, `dbt`, `python`, or `Looker`. It defines what `parameters` mean. |
-| `parameters` | Optional | A list of `{ name, type, required }`. `name` and `type` are required. `required` defaults to `false`. Common types are `string`, `integer`, `number`, `boolean`, `date`, and `timestamp`. |
-| `computation` | Optional | The path of a file that holds the computation. If it is absent, the computation is the first fenced code block in the `Computation` section. |
-| `executor.resource` | Optional | The path of the run instructions or code. |
-| `executor.receipt` | Optional | The fields that a run returns, for example `[job_id, executed_sql, result]`. |
-| `attester.resource` | Optional | The path of deterministic code, with no LLM, that checks a receipt and returns `{ ok, reason }`. |
-
-A consumer does not show a value as attested when the concept has no `runtime` or no `attester`.
 
 ## Root index only (section 8.1)
 
@@ -87,15 +74,6 @@ These keys are allowed only in the frontmatter of the bundle-root `index.md`. An
 
 ## Value formats
 
-- **Timestamp (section 5).** The timestamp keys are `generated.at`, `verified[].at`, `stale_after`, `sources[].last_modified`, `usage_window.from`, and `usage_window.to`. Each value is an RFC 3339 date-time with an offset, for example `"2026-06-30T14:00:00Z"`, or a date, for example `"2026-06-30"`, which means the start of that day in UTC. Use the date-time form for `generated.at` and `verified[].at`.
+- **Timestamp (section 5).** The timestamp keys are `generated.at`, `verified[].at`, `stale_after`, and `sources[].last_modified`. Each value is an RFC 3339 date-time with an offset, for example `"2026-06-30T14:00:00Z"`, or a date, for example `"2026-06-30"`, which means the start of that day in UTC. Use the date-time form for `generated.at` and `verified[].at`.
 - **Actor (section 7).** `<producer>/<version>` for an agent or a tool, or `<scheme>:<id>`. The defined schemes are `human:` for a person, `team:` for a group, and `process:` for an automated process. Only `human:` gives the human-reviewed trust tier.
 - **Path (section 6).** A URL, a path that starts with `/` and resolves from the bundle root, or another path that resolves from the directory of its file. Percent-encode a space as `%20`. Paths are case-sensitive.
-
-## Fields from earlier versions (section 12.1 and Appendix B)
-
-| Earlier form | v0.3 form |
-|---|---|
-| `timestamp` (v0.1) | `generated.at` |
-| `# Citations` list in the body (v0.1) | `sources` entries and footnotes |
-| A path field written from the bundle root without a leading `/` (v0.2) | The same path with a leading `/` |
-| Frontmatter in `log.md` (v0.2) | No frontmatter |

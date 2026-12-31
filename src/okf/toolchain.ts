@@ -1,16 +1,11 @@
 /**
- * The OKF toolchain: the bundle chores the official OKF skills leave to the
- * project, ported from knowledgeAgent's retired `scripts/okf.py`.
+ * The OKF toolchain: the bundle chores the okf-generate skill leaves to the
+ * project, ported from knowledgeAgent's retired `scripts/okf.py`:
  *
- * Conformance to the OKF v0.3 spec is the official validator's job
- * (`skills/okf-generate/scripts/validate.py`, see {@link runOfficialValidator}).
- * This module keeps what is particular to a team wiki bundle:
- *
- * - `lint`: the bundle's own conventions (SCHEMA.md's type and property
+ * - `lint`: conformance to the OKF v0.3 spec (with conformance.ts, ported from
+ *   the official validate.py), and the bundle's own conventions (SCHEMA.md's type and property
  *   registries and tag taxonomy, deprecated pages say why, `sources/` files are cited and small,
- *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans)
- *   plus the few spec rules a bundle must never break, so it still guards a
- *   machine without Python;
+ *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans);
  * - `index`: regenerate the root `index.md`, keeping its frontmatter (SPEC §8.1),
  *   and one `index.md` per folder (SPEC §8);
  * - `links`: expand `[[slug]]` authoring shorthand into file-relative links;
@@ -18,6 +13,7 @@
  * - `drift`: compare pinned `blob:` shas of cited repository files and pinned
  *   `sha256:` hashes of local files and files kept under `sources/`;
  * - `migrate`: the mechanical v0.2 → v0.3 steps and the retired `lifecycle` key;
+ * - `rules`: bring SCHEMA.md's shared rules (rules.ts) up to date;
  * - `move`: move a page and repoint every link and path field to it;
  * - `init`: lay out a new bundle.
  *
@@ -26,14 +22,16 @@
  *
  * @module
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
-import { dropKeys, joinPage, keyLines, RETIRED_KEYS, setKeys, sourceEntries, splitPage } from '../host/review.ts'
+import { dropKeys, joinPage, keyLines, RETIRED_KEYS, reviewState, setKeys, sourceEntries, splitPage } from '../host/review.ts'
+import { checkFields, checkRootIndex, missingTarget, opensFrontmatter, readFrontmatter } from './conformance.ts'
+import { rulesState, sharedRules, updateRules } from './rules.ts'
 import { freshness } from './time.ts'
 
 /** The OKF version the toolchain writes and checks. */
@@ -43,7 +41,7 @@ export const OKF_VERSION = '0.3'
  * module, and to the hub's rules (templates/hub/AGENTS.md), checker and workflows, which travel with it: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.31.4'
+export const TOOLCHAIN_VERSION = '2026.12.31.5'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -54,7 +52,7 @@ export const RESERVED = new Set(['index.md', 'log.md'])
 export const ROOT_TOOL_DIRS = new Set(['scripts', 'skills', 'node_modules', 'dist', '__pycache__'])
 /** Project files beside the pages of a bundle that is its project's root. */
 export const ROOT_PROJECT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE.md'])
-/** The top-level properties OKF v0.3 defines (`KNOWN_KEYS` in the official validate.py): always allowed. */
+/** The top-level properties OKF v0.3 defines (`KNOWN_KEYS` in OKF's own validate.py): always allowed. */
 export const OKF_PROPERTIES = new Set([
   'type', 'title', 'description', 'resource', 'tags', 'sources', 'usage_window', 'generated', 'verified', 'status', 'superseded_by',
   'stale_after', 'runtime', 'parameters', 'computation', 'executor', 'attester', 'timestamp',
@@ -88,7 +86,7 @@ const SECTION_LAST = ['sources', 'archive']
 
 const LINK_RE = /(?<!!)\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
 const WIKILINK_RE = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g
-const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\](?!:)/g
+const FOOTNOTE_RE = /\[\^([^\]\s]+)\]/g
 const TAG_DEF_RE = /^\s*[-*]\s+`([A-Za-z0-9_-]+)`/gm
 const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|/gm
 const PROPERTY_ROW_RE = /^\|\s*`([^`\n]+)`\s*\|([^|\n]*)\|/gm
@@ -573,6 +571,91 @@ export function drift(root: string, pages: readonly string[] = conceptFiles(root
 
 // ──────────────────────────────────────────────────────────────── lint
 
+/** Every page of a bundle, read. */
+function pagesOf(root: string): Page[] {
+  return conceptFiles(root).map(path => load(root, path))
+}
+
+/** Whether a bundle sits in a team wiki hub: an AGENTS.md with a project registry in its folder or above it. */
+function teamHub(root: string): boolean {
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    if (/^## Project registry\s*$/m.test(read(join(dir, 'AGENTS.md')) ?? '')) return true
+    if (dirname(dir) === dir) return false
+  }
+}
+
+/** Whether a page's `sources`, in any YAML form, holds an entry with a resource. */
+function hasSources(meta: Readonly<Record<string, unknown>>): boolean {
+  return [meta.sources].flat().some(entry => typeof entry === 'object' && entry !== null && typeof (entry as { resource?: unknown }).resource === 'string')
+}
+
+/** Secrets that are recognisable by their form: private keys, and GitHub, GitLab, AWS, Google, Slack and Anthropic or OpenAI keys. */
+const SECRET_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{35}|xox[abprs]-[A-Za-z0-9-]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,})/
+
+/**
+ * Whether a source URL names a repository file at a branch or tag, which
+ * moves, instead of at a commit: `…/blob/<ref>/<path>` (GitHub, GitLab), or an
+ * Azure DevOps file URL without `version=GC<commit>`.
+ * @param resource - the source's URL.
+ * @returns true when nothing pins it.
+ */
+function unpinned(resource: string): boolean {
+  if (!/^https?:/i.test(resource)) return false
+  const ref = /\/blob\/([^/?#]+)\/[^?#]/.exec(resource)?.[1]
+  if (ref !== undefined) return !/^[0-9a-f]{7,64}$/i.test(ref)
+  return /\/_git\/[^/?#]+\?(?:[^#]*&)?path=/i.test(resource) && !/[?&]version=GC[0-9a-f]{7,64}/i.test(resource)
+}
+
+/**
+ * Check a page against the shared rules (rules.ts) that are not already part
+ * of the general checks. A stable page nobody reviewed, a page
+ * without sources and an exposed secret are errors; the rest are warnings.
+ * Deprecated pages need neither a review nor sources of their own.
+ * @param page - the page; not an archived one.
+ * @param status - its `status`.
+ * @param hasSources - whether its `sources` name anything.
+ * @param inHub - whether it belongs to a team wiki.
+ * @param pageOf - the page a link leads to.
+ * @param root - the bundle root.
+ * @returns the findings, without the page's name.
+ */
+function checkRules(page: Page, status: string, hasSources: boolean, inHub: boolean, pageOf: (href: string) => Page | undefined, root: string): { errors: string[], warnings: string[], infos: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const infos: string[] = []
+  if (SECRET_RE.test(page.source)) errors.push('it holds what looks like a password, token or key; remove it, say where it is kept instead, and have it replaced, because git keeps the old text')
+  const links = [...stripCode(page.body).matchAll(LINK_RE)].map(match => match[1] ?? '')
+  if (status === 'deprecated') {
+    const superseded = text(page.meta, 'superseded_by')
+    const target = superseded === undefined ? undefined : resolveTarget(superseded, page.path, root)
+    if (target !== undefined && !links.some(href => resolveTarget(href, page.path, root) === target)) warnings.push(`the body does not link to ${superseded ?? ''}, which replaces it; readers that skip frontmatter miss that`)
+    return { errors, warnings, infos }
+  }
+  if (status === '') warnings.push("no 'status', which readers take as stable; write draft until a person reviews the page")
+  if (!('generated' in page.meta) && keyLines(splitPage(page.source)?.block ?? [], 'generated') === undefined) warnings.push('no \'generated\'; write { by: "<tool>/<model>", at: "<date-time>" }, so readers know who wrote it and when')
+  const retired = RETIRED_KEYS.filter(key => key !== 'lifecycle' && key in page.meta)
+  if (status === 'draft' && retired.length > 0) warnings.push(`retired ${retired.map(key => `'${key}'`).join(' and ')}; the page's date is generated.at`)
+  if (status === 'stable') {
+    if (reviewState(page.source).tier !== 'human-reviewed') errors.push('stable, but no person has reviewed it since its last change; make it a draft until one does')
+    else if (text(page.meta, 'stale_after') === undefined) warnings.push("reviewed, but it has no 'stale_after', so it never comes up for review again")
+  }
+  const entries = sourceEntries(page.source)
+  if (!hasSources) errors.push('no sources; list what it rests on and cite it, or ask a person where it comes from (never invent one)')
+  for (const entry of entries) {
+    if (entry.blob === undefined && entry.sha256 === undefined && unpinned(entry.resource)) warnings.push(`source ${entry.resource} is at a branch, not at a commit, so nobody notices when it changes`)
+    if (inHub && /^file:/i.test(entry.resource.trim())) warnings.push(`source ${entry.resource} is on one machine; cite a URL the team can open, or hand the file over under sources/`)
+  }
+  const uncited = entries.filter(entry => entry.id !== undefined && !page.body.includes(`[^${entry.id}]`)).map(entry => entry.id)
+  if (uncited.length > 0) infos.push(`lists ${uncited.map(id => `'${id ?? ''}'`).join(', ')} in sources, but no footnote cites ${uncited.length === 1 ? 'it' : 'them'}`)
+  for (const href of new Set(links)) {
+    const target = pageOf(href)
+    if (target === undefined || target === page || text(target.meta, 'status') !== 'deprecated') continue
+    if (relative(root, target.path).split(sep)[0] === 'archive') warnings.push(`links to the archived page ${target.rel}; link what replaced it`)
+    else infos.push(`links to the deprecated page ${target.rel}; link what replaced it`)
+  }
+  return { errors, warnings, infos }
+}
+
 /**
  * Check a bundle against its own conventions and the spec rules it must keep.
  * @param root - the bundle root.
@@ -603,9 +686,15 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       if (types !== undefined && !types.has(type)) errors.push(`${page.rel}: property '${name}' is registered for ${[...types].join(', ')} pages, not '${type}'; ${fix}`)
     }
   }
+  // The shared rules live in SCHEMA.md. Lint holds pages to them only where that file states them.
+  const rules = rulesState(read(join(root, 'SCHEMA.md')) ?? '')
+  const ruled = rules !== 'absent' && rules !== 'earlier'
+  if (rules === 'behind' || rules === 'earlier') warnings.push("/SCHEMA.md: its Team rules are behind this toolchain's; when a person agrees, 'okf.js rules' brings them up to date and keeps the rest of the file")
+  const inHub = teamHub(root)
+  const pageAt = new Map(pagesOf(root).map(page => [page.path, page]))
   let rootPages = 0
-  const files = conceptFiles(root)
-  const pages = files.map(path => load(root, path))
+  const pages = [...pageAt.values()]
+  const files = pages.map(page => page.path)
   const concepts = pages.filter(page => page.hasFrontmatter && (text(page.meta, 'type') ?? '').trim() !== '')
   const byKey = resolver(concepts)
   const known = new Set(files)
@@ -650,14 +739,19 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
 
   for (const page of pages) {
     const r = page.rel
+    const front = readFrontmatter(page.source)
+    if (front.state === 'broken') {
+      errors.push(`${r}:${String(front.line)}: the frontmatter cannot be read: ${front.why} (OKF §4)`)
+      continue
+    }
     const top = relative(root, page.path).split(sep)
     const archived = top[0] === 'archive'
     const isSource = top[0] === 'sources'
-    if (isSource && !page.hasFrontmatter) {
+    if (isSource && front.state === 'absent') {
       errors.push(`${r}: Markdown under sources/; only files handed over as-is (a workbook, PDF, image) live there, and no capture is kept in git`)
       continue
     }
-    if (!page.hasFrontmatter) {
+    if (front.state === 'absent') {
       // SPEC §3.2: not a concept, so consumers skip it.
       warnings.push(`${r}: not a concept (no frontmatter), so OKF readers skip it`)
       continue
@@ -666,6 +760,9 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     if (type === '') {
       warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
       continue
+    }
+    for (const finding of checkFields(front.meta, page.body, value => missingTarget(value, page.path, root))) {
+      ({ error: errors, warning: warnings, info: infos })[finding.level].push(`${r}: ${finding.message}`)
     }
     if (typesKnown !== undefined && !typesKnown.has(type)) errors.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; use a listed type, or have a person add it to the registry first`)
     // Pages live at the root or in a topic folder SCHEMA.md lists; sources/ and archive/ have fixed meanings.
@@ -712,18 +809,23 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
     if (superseded !== undefined && status !== 'deprecated') warnings.push(`${r}: superseded_by means something only with status: deprecated`)
     if (archived && status !== '' && status !== 'deprecated') warnings.push(`${r}: under /archive/ but status is '${status}'; archived pages are 'deprecated'`)
+    if (ruled && !archived) {
+      const found = checkRules(page, status, hasSources(front.meta), inHub, (href) => {
+        const target = resolveTarget(href, page.path, root)
+        return target === undefined ? undefined : pageAt.get(target)
+      }, root)
+      errors.push(...found.errors.map(message => `${r}: ${message}`))
+      warnings.push(...found.warnings.map(message => `${r}: ${message}`))
+      infos.push(...found.infos.map(message => `${r}: ${message}`))
+    }
     const tags = list(page.meta, 'tags')
     const fresh = freshness(text(page.meta, 'stale_after'), now)
-    if (fresh === 'malformed') warnings.push(`${r}: stale_after '${text(page.meta, 'stale_after') ?? ''}' does not parse, so readers treat the page as stale`)
-    else if (fresh === 'stale' && (status === '' || status === 'stable') && !tags.includes(REVIEW_TAG)) {
+    if (fresh === 'stale' && (status === '' || status === 'stable') && !tags.includes(REVIEW_TAG)) {
       warnings.push(`${r}: review overdue since ${text(page.meta, 'stale_after') ?? ''}; re-verify it, or tag it ${REVIEW_TAG} if that cannot be done now`)
     }
 
-    // sources: a resource each, unique ids, files that exist
+    // sources: unique ids, files that exist, pins
     const entries = sourceEntries(page.source)
-    const sourcesLines = splitPage(page.source) === undefined ? undefined : keyLines(splitPage(page.source)?.block ?? [], 'sources')
-    const declared = sourcesLines === undefined ? 0 : sourcesLines.slice(1).filter(line => /^\s*-/.test(line)).length || (/\[.+\]/.test(sourcesLines[0] ?? '') ? entries.length : 0)
-    if (declared > entries.length) errors.push(`${r}: ${String(declared - entries.length)} source entr${declared - entries.length === 1 ? 'y has' : 'ies have'} no 'resource'`)
     const ids = new Set<string>()
     for (const entry of entries) {
       const target = resolveTarget(entry.resource, page.path, root)
@@ -740,8 +842,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
     // Per-claim attribution is a footnote whose label is a source id (SPEC §5.1).
     const prose = stripCode(page.body)
-    for (const label of new Set([...prose.matchAll(FOOTNOTE_REF_RE)].map(match => match[1] ?? ''))) {
-      if (!ids.has(label) && !/^\d+$/.test(label)) warnings.push(`${r}: footnote [^${label}] has no sources entry with that id`)
+    for (const label of new Set([...prose.matchAll(FOOTNOTE_RE)].map(match => match[1] ?? ''))) {
+      if (!ids.has(label)) warnings.push(`${r}: footnote [^${label}] has no sources entry with that id`)
     }
     const bare = [...ids].filter(id => new RegExp(`(?<![!^\\]])\\[${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\](?![(:[])`).test(prose))
     if (bare.length > 0) infos.push(`${r}: cites ${bare.map(id => `[${id}]`).join(', ')} inline; OKF v0.3 cites with footnotes ([^id]), which 'okf.js migrate' converts`)
@@ -752,11 +854,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
 
     // links (no minimum: a page only has to be reachable, see the orphan check below)
-    for (const match of prose.matchAll(LINK_RE)) {
-      const target = resolveTarget(match[1] ?? '', page.path, root)
-      if (target === undefined) continue
-      if (!inside(target, root)) continue
-      if (target.endsWith('.md') && !known.has(target) && !RESERVED.has(target.split(sep).at(-1) ?? '') && !existsSync(target)) infos.push(`${r}: link to a not-yet-written page (${match[1] ?? ''})`)
+    for (const href of new Set([...prose.matchAll(LINK_RE)].map(match => match[1] ?? ''))) {
+      if (missingTarget(href, page.path, root)) warnings.push(`${r}: link to ${href}, which does not exist in the bundle`)
     }
 
     for (const match of prose.matchAll(WIKILINK_RE)) {
@@ -793,10 +892,10 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   // Reserved files (SPEC §8, §9).
   for (const path of markdownFiles(root)) {
     const name = path.split(sep).at(-1) ?? ''
-    if (name === 'index.md' && dirname(path) !== resolve(root) && parsePage(read(path) ?? '').hasFrontmatter) errors.push(`${rel(root, path)}: an index.md below the bundle root has no frontmatter (OKF §8)`)
+    if (name === 'index.md' && dirname(path) !== resolve(root) && opensFrontmatter(read(path) ?? '')) errors.push(`${rel(root, path)}: an index.md below the bundle root has no frontmatter (OKF §8)`)
     if (name === 'log.md') {
       const source = read(path) ?? ''
-      if (parsePage(source).hasFrontmatter) errors.push(`${rel(root, path)}: log.md has no frontmatter (OKF §9)`)
+      if (opensFrontmatter(source)) errors.push(`${rel(root, path)}: log.md has no frontmatter (OKF §9)`)
       const dates = [...source.matchAll(/^##\s+(.+?)\s*$/gm)].map(match => match[1] ?? '')
       for (const heading of dates) if (!/^\d{4}-\d{2}-\d{2}$/.test(heading)) errors.push(`${rel(root, path)}: log heading '## ${heading}' is not YYYY-MM-DD (OKF §9)`)
       const sorted = [...dates].sort().reverse()
@@ -808,7 +907,14 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   }
   const index = read(join(root, 'index.md'))
   if (index === undefined) warnings.push('/index.md: missing; run \'okf.js index\'')
-  else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
+  else {
+    const front = readFrontmatter(index)
+    if (front.state === 'broken') errors.push(`/index.md:${String(front.line)}: the frontmatter cannot be read: ${front.why} (OKF §4)`)
+    else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
+    if (front.state === 'ok') {
+      for (const finding of checkRootIndex(front.meta, value => missingTarget(value, join(root, 'index.md'), root))) warnings.push(`/index.md: ${finding.message}`)
+    }
+  }
 
   return { errors, warnings, infos, concepts: concepts.length }
 }
@@ -1200,7 +1306,7 @@ export function migrateBundle(root: string, options: { readonly dryRun?: boolean
 
 /**
  * The starter SCHEMA.md: the bundle's own conventions, layered on the OKF
- * v0.3 spec and the official okf-generate skill.
+ * v0.3 spec and the okf-generate skill.
  * @param name - the knowledge base's display name.
  * @returns the text.
  */
@@ -1215,8 +1321,9 @@ status: stable
 # ${name} — Schema & Conventions
 
 Pages follow [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
-as the official \`okf-generate\` skill writes them. This file adds what is
-particular to this bundle: its domain, page types, properties, folders, tags and team rules.
+as the \`okf-generate\` skill writes them. **Read this whole file before you write or
+change a page:** what the wiki covers, the page types, properties, folders and tags it
+allows, and the rules for writing, citing, reviewing and retiring pages.
 
 # Domain
 
@@ -1233,12 +1340,6 @@ particular to this bundle: its domain, page types, properties, folders, tags and
 | \`Conflict\` | Contradictory claims about the same fact (sources or pages that disagree): what each says, the evidence, and how it was settled or that it is still open. To weigh options, use Comparison |
 | \`Schema\` | This file only |
 
-Every page's \`type\` is one of these, spelled exactly as listed; folders do not
-encode it. The example types in \`okf-generate\` do not apply to this bundle.
-Never make up a type. When none fits, ask the owner: a new type is added to
-this table only after they agree, before any page uses it;
-\`okf.js lint\` fails on a page whose type is not listed.
-
 # Property registry
 
 The frontmatter properties a page may carry besides the ones OKF v0.3 defines
@@ -1254,22 +1355,10 @@ The frontmatter properties a page may carry besides the ones OKF v0.3 defines
 | \`owner_team\` | \`Entity\` | The team that runs the system |
 -->
 
-Never make up a property. Facts about the subject (versions, sizes, endpoints,
-states) go in the body, in a table when there are several, where each can be
-cited. When a property is really needed, ask the owner: it is added to this
-table, with its meaning and page types, only after they agree, before any page
-uses it; \`okf.js lint\` fails on a property that is not listed.
-
 # Folders
 
-Pages live at the bundle root until the bundle grows. Then they move into
-topic folders: for a code project, one per main module or area, not one per
-type. Only the folders listed here may hold pages, besides the fixed ones:
-\`queries/\` (saved answers, \`type: Query\` pages only), \`archive/\` (retired
-pages) and \`sources/\`, which holds no pages, only files handed over as-is. Adding a folder is a
-change to this file, which a person reviews. Move pages with
-\`node scripts/okf.js move <page> <folder>/\`, which repoints every link, then
-run \`index\`: each folder gets its own \`index.md\`.
+The topic folders that may hold pages, besides the bundle root and the fixed
+\`queries/\`, \`archive/\` and \`sources/\`.
 
 *(none yet: every page is at the bundle root)*
 
@@ -1277,62 +1366,34 @@ run \`index\`: each folder gets its own \`index.md\`.
 - \`payments/\` — taking and refunding payments
 -->
 
-# Team rules
-
-- **Drafts first.** A page an agent writes or changes is \`status: draft\`,
-  with \`generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }\`.
-  \`generated.at\` is the page's date: write no \`created\` or \`updated\` key.
-- **Reviews are people.** A \`verified\` entry by \`human:<id>\` is written by
-  the Team Wiki page's *Mark reviewed*, or by an agent when that person asks
-  for it, confirms the content and gives their id. A review counts only while it is
-  not older than \`generated.at\`.
-- **Review cycle.** A reviewed page carries \`stale_after\` (Mark reviewed sets
-  it); a stable page to re-check sooner carries the \`needs-review\` tag.
-- **Retire, don't delete.** Set \`status: deprecated\` with \`superseded_by\`, or
-  explain why in a \`## Deprecation\` section. Archived pages are deprecated
-  pages under \`archive/\`.
-- **Cite sources by URL; keep no captures.** A page lists what it rests on in
-  \`sources\`, each by its URL (a repository file pinned to a commit). No source
-  is copied into the bundle as Markdown: \`okf.js lint\` fails on a
-  \`type: Source\` page or any Markdown under \`sources/\`. Only a file a person
-  hands over (a workbook, PDF, deck) is kept as-is under \`sources/\`, named
-  \`YYYY-MM-DD-<slug>.<ext>\` and never edited; a file over 50 MB stays at its
-  own home and is cited by URL.
-- **Cite each claim** with a footnote whose label is a \`sources[].id\`
-  (\`…excludes tax.[^refund-policy]\`).
-- **Pin what can change under you**, so \`okf.js drift\` notices:
-  - a file in a git repository: \`blob:\` (\`node scripts/okf.js drift --hash <file>\`);
-    a URL already pinned to a commit (\`…/blob/<commit>/…\`) needs nothing more;
-  - a local file (\`file:///…\`, a folder that is not committed to git) or a file
-    kept under \`sources/\`: \`sha256:\` (\`node scripts/okf.js drift --sha256 <file>\`);
-    lint warns when one has none;
-  - an ordinary web page: no hash (its ads and dates change every fetch); give
-    \`last_modified\` or the date read and rely on \`stale_after\`. If losing it would
-    hurt, save a PDF snapshot under \`sources/\`, pin that with \`sha256:\`, and
-    cite both.
-- **Link** related pages with ordinary relative Markdown links where it helps
-  the reader. There is no minimum, but lint warns about an orphan (no other
-  page's body links to it; index.md and log.md do not count) and notes a dead
-  end (a page that links to no other page).
-- **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
-  answer took real work and the user asks to keep it, write it with
-  \`okf-generate\` as a \`type: Query\` page in \`queries/\`, \`status: draft\`: the question as
-  the title, the conclusion first, then the reasoning. Link the pages it drew
-  on and list their own \`sources\` it relies on. It is reviewed like any page;
-  when the answer later becomes a stable fact, fold it into a Concept and
-  deprecate the Query with \`superseded_by\`.
-- **Folders come from this file.** Put a page at the root or in a folder
-  listed under *Folders*. Past about ${String(FLAT_PAGE_LIMIT)} pages at the root, propose topic
-  folders (a change to this file) instead of making them up.
-- **Log every change**: \`node scripts/okf.js log "**Update**: [Page](page.md) — why"\`.
-  Then run \`links\`, \`index\` and \`lint\` and fix what lint reports.
-
 # Tag taxonomy
 
 - \`unverified\` — claims not yet checked against a second source
 - \`contested\` — sources actively disagree
 - \`needs-review\` — a stable page to re-check (contradiction found, source changed)
+
+${sharedRules()}
+
+# Project rules
+
+*(none yet)*
+
+<!-- rules for this wiki only; they add to the Team rules above -->
 `
+}
+
+/**
+ * Bring the shared rules in a bundle's SCHEMA.md up to date ({@link updateRules}).
+ * @param root - the bundle root.
+ * @returns what happened, or undefined when there is no SCHEMA.md.
+ */
+export function refreshRules(root: string): Omit<ReturnType<typeof updateRules>, 'text'> | undefined {
+  const path = join(root, 'SCHEMA.md')
+  const before = read(path)
+  if (before === undefined) return undefined
+  const { text: after, state, kept } = updateRules(before)
+  if (after !== before) write(path, after)
+  return { state, kept }
 }
 
 /**
@@ -1426,52 +1487,6 @@ export function initBundle(root: string, options: { readonly name: string, reado
   writeIndex(root, { title: options.name, ...options.description === undefined ? {} : { description: options.description } })
   if (fresh) made.push('index.md')
   return made
-}
-
-// ───────────────────────────────────────────────────── official validator
-
-/** What the official validator reported. */
-export interface OfficialReport {
-  /** False when it could not run (no Python, no PyYAML, no script). */
-  readonly ran: boolean
-  readonly errors: string[]
-  readonly warnings: string[]
-  readonly infos: string[]
-  /** Why it did not run. */
-  readonly skipped?: string
-}
-
-/**
- * Run the official OKF validator (`okf-generate/scripts/validate.py`) on a bundle.
- * @param root - the bundle root.
- * @param validator - the script.
- * @param python - the Python executable.
- * @returns its findings, or why it did not run.
- */
-export function runOfficialValidator(root: string, validator: string, python: string): OfficialReport {
-  if (!existsSync(validator)) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${validator} is missing` }
-  const result = spawnSync(python, [validator, root, '--json'], { encoding: 'utf8', timeout: 120_000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } })
-  if (result.error !== undefined) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${python} could not run (${result.error.message})` }
-  if (result.status === 2) return { ran: false, errors: [], warnings: [], infos: [], skipped: (result.stderr || result.stdout).trim().split('\n').at(-1) ?? 'usage or setup problem' }
-  let report: { findings?: Array<{ path: string, line: number | null, level: string, code: string, message: string }> }
-  try {
-    report = JSON.parse(result.stdout) as typeof report
-  } catch {
-    return { ran: false, errors: [], warnings: [], infos: [], skipped: 'its output was not JSON' }
-  }
-  const errors: string[] = []
-  const warnings: string[] = []
-  const infos: string[] = []
-  for (const finding of report.findings ?? []) {
-    // Extension keys (I203) are lint's to judge, against SCHEMA.md's property registry.
-    if (finding.code === 'I203') continue
-    const where = `/${finding.path.replace(/^\/+/, '')}${finding.line === null ? '' : `:${String(finding.line)}`}`
-    const line = `${where}: ${finding.code} ${finding.message}`
-    if (finding.level === 'error') errors.push(line)
-    else if (finding.level === 'warning') warnings.push(line)
-    else infos.push(line)
-  }
-  return { ran: true, errors, warnings, infos }
 }
 
 /**

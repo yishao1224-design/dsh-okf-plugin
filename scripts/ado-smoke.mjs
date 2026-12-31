@@ -27,7 +27,6 @@ if (!existsSync(join(fixture, 'SCHEMA.md')) || !existsSync(join(root, 'lib', 'ok
   console.error('ado-smoke: needs the fixture bundle (scripts/fixtures/bundle) and a build (lib/okf.js).')
   process.exit(2)
 }
-const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-okf-ado-')))
 const failures = []
 const check = (condition, message) => { if (!condition) failures.push(message) }
@@ -142,7 +141,7 @@ const libraryDir = join(work, 'library')
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: () => () => {} }, tools: { register: () => () => {} } }) },
-}, { libraryDir, skills: false, team: { azureApi, python, agentActor: 'dsh/smoke' } })
+}, { libraryDir, skills: false, team: { azureApi, agentActor: 'dsh/smoke' } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)

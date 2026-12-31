@@ -42,9 +42,10 @@ run it again. Pass on any `note:` it prints that the person should decide.
 
 ## 4. Fill in SCHEMA.md
 
-In `<folder>/SCHEMA.md`, write the **Domain** paragraph (what the wiki covers, for whom, from
+Read `<folder>/SCHEMA.md`, all of it. Then write the **Domain** paragraph (what the wiki covers, for whom, from
 which sources) and the tags the project needs. Leave the type and property registries as they
-are: a new type or property needs the person's agreement. Leave *Folders* empty while the wiki is small.
+are, *Folders* empty while the wiki is small, and *Team rules* alone. A rule the team gives for this
+wiki only goes under *Project rules*.
 
 ## 5. Write the first pages
 
@@ -57,7 +58,7 @@ after step 4 and say that the wiki has no pages yet.
 
 ## 6. Check and propose
 
-Finish with the `log`, `links`, `index` and `lint --official` commands of that skill, then open
+Finish with the `log`, `links`, `index` and `lint` commands of that skill, then open
 the pull request titled `Add the <Name> project wiki`. It changes `AGENTS.md`, so a person
 always decides on it, and it gets no `wiki-auto-merge` label.
 

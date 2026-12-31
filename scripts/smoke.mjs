@@ -282,19 +282,19 @@ for (const file of ['SCHEMA.md', 'index.md', 'log.md', 'AGENTS.md']) check(exist
 check(!existsSync(join(blank, 'scripts')) && !existsSync(join(blank, '.gitignore')), 'a new knowledge base carries no scripts/ and no .gitignore')
 check(readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('`node .agents/skills/okf-toolchain/okf.js lint`') && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('`.agents/skills/okf-generate/SKILL.md`') && !readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('scripts/okf.js'), 'AGENTS.md runs the kit toolchain by relative path, not scripts/')
 // A standalone knowledge base is its own root: the agent kit sits beside its AGENTS.md.
-for (const file of ['okf-generate/SKILL.md', 'okf-generate/scripts/validate.py', 'okf-generate/LICENSE.md', 'okf-consume/SKILL.md', 'okf-toolchain/SKILL.md', 'okf-toolchain/okf.js', '.dsh-okf.json']) check(existsSync(join(blank, '.agents', 'skills', ...file.split('/'))), `the standalone knowledge base has .agents/skills/${file}`)
+for (const file of ['okf-generate/SKILL.md', 'okf-generate/LICENSE.md', 'okf-consume/SKILL.md', 'okf-toolchain/SKILL.md', 'okf-toolchain/okf.js', '.dsh-okf.json']) check(existsSync(join(blank, '.agents', 'skills', ...file.split('/'))), `the standalone knowledge base has .agents/skills/${file}`)
 check(readFileSync(join(blank, '.agents', 'skills', 'okf-toolchain', 'okf.js'), 'utf8') === readFileSync(join(root, 'lib', 'okf.js'), 'utf8') && /^name: okf-toolchain$/m.test(readFileSync(join(blank, '.agents', 'skills', 'okf-toolchain', 'SKILL.md'), 'utf8')), 'the kit carries the plugin okf.js and a toolchain skill')
 {
-  // Any agent runs the copied toolchain from the folder, and it finds the copied validator.
-  const linted = spawnSync(process.execPath, [join('.agents', 'skills', 'okf-toolchain', 'okf.js'), 'lint', '--official'], { cwd: blank, encoding: 'utf8' })
-  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)') && !linted.stdout.includes('skipped'), `the kit toolchain lints the bundle with the kit validator: ${linted.stdout}${linted.stderr}`)
+  // Any agent runs the copied toolchain from the folder.
+  const linted = spawnSync(process.execPath, [join('.agents', 'skills', 'okf-toolchain', 'okf.js'), 'lint'], { cwd: blank, encoding: 'utf8' })
+  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)'), `the kit toolchain lints the bundle: ${linted.stdout}${linted.stderr}`)
 }
-check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('never group pages by type'), 'a new knowledge base starts flat, and AGENTS.md says how folders come')
+check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('SCHEMA.md` first') && readFileSync(join(blank, 'SCHEMA.md'), 'utf8').includes('never by type'), 'a new knowledge base starts flat, AGENTS.md says to read SCHEMA.md first, and that says how folders come')
 check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version: "0.3"') && readFileSync(join(blank, 'index.md'), 'utf8').includes('title: "blank-kb"') && !existsSync(join(blank, 'okf')), 'the new index.md declares OKF 0.3 and the bundle title')
 check(!/^lifecycle:/m.test(readFileSync(join(blank, 'SCHEMA.md'), 'utf8')), 'the new SCHEMA.md has no lifecycle key')
 {
-  const linted = spawnSync(process.execPath, [join(root, 'lib', 'okf.js'), 'lint', '--official', '--validator', join(root, 'skills', 'okf-generate', 'scripts', 'validate.py')], { cwd: blank, encoding: 'utf8' })
-  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)') && !linted.stdout.includes('official validator skipped'), `the new bundle lints clean, the official validator included: ${linted.stdout}${linted.stderr}`)
+  const linted = spawnSync(process.execPath, [join(root, 'lib', 'okf.js'), 'lint'], { cwd: blank, encoding: 'utf8' })
+  check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)'), `the new bundle lints clean: ${linted.stdout}${linted.stderr}`)
 }
 answer = await api('/api/okf/edit-workspace', { method: 'POST', body: { id: 'blank-kb' } })
 check(answer.status === 200 && answer.body.created === false && answer.body.workspace === realpathSync.native(blank), `the new knowledge base is already editable ${JSON.stringify(answer.body)}`)
@@ -375,7 +375,7 @@ check(answer.status === 409 && answer.body.error.code === 'not-empty' && readdir
 answer = await api('/api/okf/bundle', { query: { id: 'blank-kb' } })
 check(answer.status === 200 && answer.body.okfVersion === '0.3' && answer.body.pages.map(page => page.path).join(',') === 'index.md,log.md,SCHEMA.md', `a root bundle lists only its pages, not AGENTS.md or scripts/ ${JSON.stringify(answer.body.pages?.map(page => page.path))}`)
 await api('/api/okf/remove', { method: 'POST', body: { id: 'blank-kb' } })
-// The official OKF skills the plugin ships, offered to DSH's skill registry; with them, a new knowledge base opens with /okf-generate.
+// The OKF skills the plugin ships, offered to DSH's skill registry; with them, a new knowledge base opens with /okf-generate.
 {
   const providers = []
   const skillRoutes = new Map()
@@ -394,8 +394,8 @@ await api('/api/okf/remove', { method: 'POST', body: { id: 'blank-kb' } })
   check(listed.every(candidate => candidate.rank === 600 && candidate.source === 'bundled' && candidate.provider === 'dsh-okf' && candidate.invocation.userInvocable && candidate.invocation.modelInvocable && candidate.description.length > 20 && existsSync(candidate.path)), 'bundled skills sit at the bundled rank with a description and a file')
   const setupSkill = listed.find(candidate => candidate.name === 'okf-generate')
   const loaded = await providers[0].get(setupSkill, { cwd: work })
-  check(loaded?.content.startsWith('# Generate an OKF bundle') === true && !loaded.content.includes('\nname: okf-generate') && existsSync(join(loaded.resourceBase.path, 'scripts', 'validate.py')), 'okf-generate loads without its frontmatter, with its validator beside it')
-  check(/^https:\/\/github\.com\/open-knowledge-format\/open-knowledge-format\/tree\/[0-9a-f]{40}\/skills$/m.test(readFileSync(join(root, 'skills', 'VERSION'), 'utf8')) && existsSync(join(root, 'skills', 'LICENSE.md')), 'the official skills are pinned to a commit and carry their license')
+  check(loaded?.content.startsWith('# Generate an OKF bundle') === true && !loaded.content.includes('\nname: okf-generate') && existsSync(join(loaded.resourceBase.path, 'references', 'templates.md')) && !existsSync(join(loaded.resourceBase.path, 'scripts', 'validate.py')), 'okf-generate loads without its frontmatter, with its references beside it and no validate.py')
+  check(/^https:\/\/github\.com\/open-knowledge-format\/open-knowledge-format\/tree\/[0-9a-f]{40}\/skills$/m.test(readFileSync(join(root, 'skills', 'VERSION'), 'utf8')) && existsSync(join(root, 'skills', 'LICENSE.md')), 'the skills name the upstream commit they come from and carry their license')
   check(await providers[0].get({ ...setupSkill, locator: join(work, 'gone') }, { cwd: work }) === undefined, 'a skill that went away loads as undefined')
   const fresh = join(work, 'bundled-kb')
   mkdirSync(fresh)
@@ -489,7 +489,7 @@ await new Promise((resolve) => { setTimeout(resolve, 50) })
 const agentAt = (id, cwd) => ({ id, session: { header: { id, cwd } } })
 text = contexts[0].text({ agent: agentAt('s-edit', editWs) })
 check(text.includes(`node "${join(root, 'lib', 'okf.js')}" index --bundle "`) && !text.includes('scripts/okf.js'), `a bundle without scripts/okf.js gets the plugin's toolchain command ${text}`)
-check(text.includes('You may edit this bundle') && text.includes('log.md') && text.includes('needs-review') && text.includes('never add a lifecycle key') && text.includes('being edited') && !text.includes('overwritten by the next update') && !text.includes('Do not edit'), `editable context ${text.slice(0, 900)}`)
+check(text.includes('You may edit this bundle') && text.includes('log.md') && text.includes('Read SCHEMA.md first') && text.includes('never mark a page reviewed') && text.includes('being edited') && !text.includes('overwritten by the next update') && !text.includes('Do not edit'), `editable context ${text.slice(0, 900)}`)
 text = contexts[0].text({ agent: agentAt('s-edit', join(work, 'elsewhere')) })
 check(text.includes('Do not edit the bundle from this session') && text.includes(editWs) && !text.includes('You may edit'), 'an editable bundle is read-only outside its own workspace')
 text = contexts[0].text({ agent: agentAt('s-ro', editWs) })

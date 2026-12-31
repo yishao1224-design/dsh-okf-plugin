@@ -12,7 +12,7 @@
  *       .agents/skills/    the agent kit, shared by every knowledge base of the project
  *       wiki/SCHEMA.md index.md log.md
  *
- * The agent kit (see `agentkit.ts`) puts the official skills and `okf.js`
+ * The agent kit (see `agentkit.ts`) puts the OKF skills and `okf.js`
  * where any coding agent finds them, beside AGENTS.md, which names them by
  * relative path; DSH sessions are also given the plugin's own `okf.js`. No
  * `scripts/`, `.gitignore` or `git init`: the person makes
@@ -20,7 +20,7 @@
  * repository it is versioned with the project). The toolchain treats project
  * files (AGENTS.md, README.md …) at the top of a bundle as tools, never pages.
  *
- * When DSH can see the setup skill (the official `okf-generate`, by default),
+ * When DSH can see the setup skill (`okf-generate`, by default),
  * in one of its user skill folders or as one this plugin ships (see
  * `skills.ts`), the new session's composer is prefilled with `/okf-generate …`
  * so the agent fills in the schema with the person.
@@ -165,26 +165,19 @@ function agentRules(name: string, nested?: NestedPlace, kit = false): string[] {
     '',
     'Before writing:',
     '',
-    `1. Read \`${at}SCHEMA.md\`: page types, tags and the bundle's Team rules.`,
+    `1. **Read \`${at}SCHEMA.md\` first, all of it.** Its registries and rules decide the page types, properties, folders and tags, and how pages are written, cited, reviewed and retired. On how pages are written, SCHEMA.md decides.`,
     `2. Read \`${at}index.md\`, and before every new page run ${okf('similar "<planned title>"')}: read the pages it marks SAME NAME or SIMILAR, update one that covers the subject, and write a new page only when none does. ${okf('search "<words>"')} finds pages by keyword.`,
     `3. Read the newest entries of \`${at}log.md\`.`,
     '',
     'Rules:',
     '',
-    `- Write and change pages with the official ${skill('okf-generate')}; answer questions from the bundle with the ${skill('okf-consume')}${kit ? " (read each skill's SKILL.md first if your agent has not loaded it)" : ''}. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft \`type: Query\` page in \`queries/\`).`,
-    '- A page you write or change is `status: draft`, with `generated: { by, at }` (`at` an RFC 3339 date-time). Write no `created` or `updated` key; remove them from a page you change.',
-    "- Give every page a `type` from SCHEMA.md's *Type registry*, spelled exactly as listed; okf-generate's example types do not apply. Never make up a type: when none fits, ask the user, and add a new type to the registry only after they agree, before any page uses it (lint fails on an unlisted type).",
-    "- Never make up a frontmatter property either: besides OKF's own, use only those in SCHEMA.md's *Property registry*, for the page types it names (okf-generate's freedom to add extension keys does not apply). Facts such as versions, sizes, endpoints and states go in the body, in a table with citations. When a property is really needed, ask the user, and add it to the registry only after they agree, before any page uses it. lint fails on an unlisted property once SCHEMA.md has that registry, and warns until then.",
-    '- Never mark a page reviewed on your own initiative. When the user asks you to, confirms the content and gives you their id, append `{ by: "human:<id>", at: "<now, RFC 3339 date-time>" }` to its `verified`, set `status: stable` and `stale_after` (182 days from today unless they give a date), drop a `needs-review` tag, and leave the body and `generated` alone.',
-    '- A stable page to re-check carries the `needs-review` tag; one whose `stale_after` has passed is due for review too.',
-    '- Deprecate, don\'t delete: a replaced page gets `status: deprecated` with `superseded_by` (merge, split, rename, move), or a `## Deprecation` section; archive it under `archive/` only once nothing links to it.',
-    `- Cite sources by URL in a page's \`sources\`; never copy a source into the bundle as Markdown (lint fails on a \`type: Source\` page or any Markdown under \`sources/\`). \`${at}sources/\` only keeps files handed over as-is (a workbook, PDF, image), never edited.`,
+    `- Write and change pages with the ${skill('okf-generate')}; answer questions from the bundle with the ${skill('okf-consume')}${kit ? " (read each skill's SKILL.md first if your agent has not loaded it)" : ''}. To keep an answer the user asks to save, follow *Saved answers* in SCHEMA.md (a draft \`type: Query\` page in \`queries/\`).`,
+    `- When lint says the Team rules in SCHEMA.md are behind, follow the current ones (${okf('rules --print')}) and offer the user to update the file with ${okf('rules')}.`,
     pin,
-    `- Put a page at the bundle root, or in a folder SCHEMA.md lists under Folders; never make up a folder and never group pages by type. When the root holds more than about 20 pages, propose topic folders (for a code project, one per main module) as a SCHEMA.md change for a person to review, then move pages with ${okf('move FROM TO')}.`,
     ...nested === undefined ? ['- This file and hidden or tool folders (such as `.agents/`) are not pages.'] : [],
     kit
-      ? `- The OKF toolchain is \`${KIT_OKF}\` (Node.js 18+, no install; the ${skill('okf-toolchain')} lists its commands). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')} from ${nested === undefined ? 'this folder' : 'the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`
-      : `- \`okf.js\` is the OKF toolchain shipped with the dsh-okf plugin; in DSH the session context gives the command that runs it (\`node <path>/okf.js …\`). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')}${nested === undefined ? '' : ' from the project root'}, and fix what lint reports (\`lint --official\` also runs the official validator, which needs Python and PyYAML).`,
+      ? `- The OKF toolchain is \`${KIT_OKF}\` (Node.js 18+, no install; the ${skill('okf-toolchain')} lists its commands). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')} from ${nested === undefined ? 'this folder' : 'the project root'}, and fix what lint reports.`
+      : `- \`okf.js\` is the OKF toolchain shipped with the dsh-okf plugin; in DSH the session context gives the command that runs it (\`node <path>/okf.js …\`). After editing, run ${okf('links')}, ${okf('index')}, ${okf('log "**Update**: …"')} and ${okf('lint')}${nested === undefined ? '' : ' from the project root'}, and fix what lint reports.`,
     ...kit ? [`- \`${KIT_DIR}/\` is copied from the dsh-okf plugin and refreshed when a knowledge base is created or added here again; a file you change there is kept as it is.`] : [],
   ].filter((line, index, all) => line !== '' || all[index - 1] !== '')
 }

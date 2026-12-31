@@ -4,6 +4,11 @@ This repository holds the team's knowledge: one [OKF v0.3](https://github.com/op
 bundle per project, registered in the table below. Agents working in a
 project's code repository are pointed here by that repository's own AGENTS.md.
 
+**Read `<Bundle>/SCHEMA.md` first, all of it, before you write or change a page.** Its
+registries and *Team rules* say which types, properties, folders and tags exist, and how pages
+are written, cited, reviewed and retired. This file says how to work in the hub: finding
+pages, answering, and pull requests. On how pages are written, `SCHEMA.md` decides.
+
 ## Workflows
 
 For these jobs, read the skill first and follow it; it names the commands to run.
@@ -17,133 +22,46 @@ Your agent may not load `skills/` on its own, so open the file.
 
 ## How to use it
 
-1. Find the project in the registry, then read `<Bundle>/SCHEMA.md`, `<Bundle>/index.md`
-   and the newest entries of `<Bundle>/log.md` before you change anything.
-   Update an existing page rather than writing a duplicate: before every new page, run
-   `node scripts/okf.js similar "<planned title>" --bundle <Bundle>` and read the pages it
-   marks `SAME NAME` or `SIMILAR`. Write a new page only when none of them covers it.
+1. Find the project in the registry below. Read `<Bundle>/SCHEMA.md`, then `<Bundle>/index.md`
+   and the newest entries of `<Bundle>/log.md`.
 2. **Find** pages by keyword with `node scripts/okf.js search "<words>" --bundle <Bundle>`.
-   **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
-   it reports each page's trust tier, status and freshness.
-   It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
-3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
-   `<Bundle>/SCHEMA.md` (page types, properties, tags, review cycle and Team rules) on top of it.
+   **Answer** from what they say, following *Answering rules* below.
+3. **Write** with the `okf-generate` skill (`skills/okf-generate/`), following `SCHEMA.md`.
    A new project starts with `node scripts/okf.js new-project`, which lays out its bundle
-   and registers it (see `skills/wiki-new-project/`); then fill it in with okf-generate.
-4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
-   before proposing a change, and add a `log` entry per change.
-   `--official` adds the official validator, which needs Python 3.9+ and PyYAML.
-5. Propose changes as a pull request that touches one project only, following
+   and registers it (see `skills/wiki-new-project/`).
+4. **Check** with `node scripts/okf.js lint --bundle <Bundle>`, which needs only Node.js. It
+   enforces the rules `SCHEMA.md` marks **[lint]**. The commands `SCHEMA.md` names as `okf.js ...` run here as
+   `node scripts/okf.js ... --bundle <Bundle>`.
+   When lint says the Team rules are behind, follow the current ones
+   (`node scripts/okf.js rules --print`) and offer the person to update the file: with their
+   agreement, `node scripts/okf.js rules --bundle <Bundle>` does it.
+5. **Propose** changes as a pull request that touches one project only, following
    *Pull request rules* below. Never push to the base branch.
 6. `published/Projects/` is generated (the Publish button in DSH's Team Wiki page)
    and synced to the Azure DevOps wiki after merge. Do not edit it by hand.
 7. `scripts/okf.js`, `skills/`, `.github/wiki/` and this section of AGENTS.md (everything
    above the project registry) are kept up to date by the plugin. Do not edit them.
 
-## Writing rules
+## Answering rules
 
-- Every page an agent writes or changes is an unreviewed draft: `status: draft`,
-  `generated: { by: "<tool>/<model>", at: "<RFC 3339 date-time>" }`.
-  `generated.at` is the page's date: write no `created` or `updated` key, and remove
-  them from a page you change (leave pages you do not change alone).
-  Keep existing `verified` entries: they are history.
-- **Types come from the registry.** Every page's `type` is one listed in the bundle's
-  `SCHEMA.md` *Type registry*, spelled exactly as listed; the example types in
-  `okf-generate` do not apply here. Never make up a type: when none fits, ask the
-  person, and add a new type to the registry only after they agree, before any page
-  uses it. `okf.js lint` fails on an unlisted type.
-- **Properties come from the registry too.** Besides the frontmatter properties OKF v0.3
-  defines, a page carries only those in the bundle's `SCHEMA.md` *Property registry*, on
-  the page types it names; `okf-generate`'s freedom to add extension keys does not apply
-  here. Never make up a property. Facts about the subject (versions, sizes, endpoints,
-  states) go in the body, in a table when there are several, each cited. When a property
-  is really needed, ask the person, and add it to the registry only after they agree,
-  before any page uses it. `okf.js lint` fails on an unlisted property.
-  - A bundle whose `SCHEMA.md` has no *Property registry* yet follows the same rule; lint
-    only warns there. When a person asks you to add one, first show them the properties lint
-    warns about: each is either registered or moved into the page's body. Then add a
-    `# Property registry` section with a table `| property | types | meaning |` (the property
-    in backticks; types is `any` or the page types it is for).
-- Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
-  pages with relative links.
-- **No captures in git.** Cite every source by its URL in the page's `sources[].resource`
-  (a repository file at a commit: `.../blob/<commit>/<path>`). Never copy a source into
-  the hub as Markdown: `okf.js lint` fails on a `type: Source` page or any Markdown under
-  `sources/`, and `okf.js migrate` replaces old captures with their URL.
-  `sources/` only keeps files a person hands over as-is (a workbook, PDF, image), named
-  `YYYY-MM-DD-<slug>.<ext>`, never edited afterwards.
-- **Pin what can change**, so `node scripts/okf.js drift` notices:
-  - a file in a git repository: cite it at a commit (`.../blob/<commit>/<path>`), or for a
-    path in this repository add `blob:` (`node scripts/okf.js drift --hash <file>`);
-  - a file under `sources/`: `sha256:` (`node scripts/okf.js drift --sha256 <file>`);
-  - an ordinary web page: no hash; give `last_modified` (or the date read) and rely on
-    `stale_after`. A page that must not be lost gets a PDF snapshot under `sources/`,
-    pinned with `sha256:`, cited next to its URL.
-  - No `file:///` sources here: a page brought over from a local knowledge base cites the
-    file's copy in a repository (at a commit) or under `sources/` instead.
-- Do not change `SCHEMA.md` unless a person asks for it.
-- **Folders.** A page lives at the bundle root, or in a folder the bundle's `SCHEMA.md`
-  lists under *Folders*. Folders group pages by topic (for a code project: by main
-  module), never by type; the `type` field already says that. Never make up a folder.
-  When the root holds more than about 20 pages, propose topic folders as a `SCHEMA.md`
-  change (a person reviews it), then move pages with
-  `node scripts/okf.js move <page> <folder>/`, which repoints every link.
-  `sources/` (files handed over as-is) and `archive/` (retired pages) are the only fixed folders.
-  `node scripts/okf.js index` gives each folder its own `index.md`.
-
-## Review rules
-
-A page is *reviewed* when its newest `verified` entry is by `human:<id>` and is not
-older than its `generated.at`. Anything else is unverified, however good it looks.
-
-- **Reviewing is a person's decision.** Never mark a page reviewed, or set `status: stable`
-  on it, on your own initiative, however sure you are of what you wrote.
-- **A person can ask you to mark pages reviewed for them**, pages you wrote included.
-  Do it when that person, in the conversation, says which pages, confirms they have read them
-  and agree with the content, and gives you their id. Ask for whatever is missing; never take
-  an id from git, the login or a commit. On each of those pages, and no other, set the same
-  fields as **Mark reviewed** on DSH's Team Wiki page (which they can also use instead).
-  `node scripts/okf.js mark-reviewed <page>... --by <id> --bundle <Bundle>` does it:
-  - add `{ by: "human:<id>", at: "<now, RFC 3339 date-time>" }` at the end of `verified`,
-    keeping every earlier entry;
-  - `status: stable`;
-  - `stale_after: "<YYYY-MM-DD>"`, 182 days from today unless the person gives another date;
-  - remove the `needs-review` tag if it is there.
-
-  Leave the body and `generated` as they are. If the content still has to change, change it first
-  and have the person confirm the result: a later edit makes the page an unreviewed draft again.
-  A pull request that records a human review always waits for a person's decision.
-- **The review queue** is every stable page tagged `needs-review`, or whose
-  `stale_after` has passed (or cannot be parsed), plus what `node scripts/okf.js drift`
-  reports. `node scripts/okf.js review-queue --bundle <Bundle>` lists it, together with the
-  pages nobody has reviewed yet. Work it by re-reading each page against its sources:
-  - still true: change nothing (any edit makes it an unreviewed draft again) and tell
-    the person it is ready to be marked reviewed, which also drops the `needs-review` tag;
-  - changed: rewrite it as a draft, re-pin the sources you re-read
-    (`node scripts/okf.js drift --hash <file>` for `blob:`, `--sha256 <file>` for `sha256:`);
-  - sources disagree: say so in the body, tag it `contested`, and ask a person; when the
-    disagreement needs more than a sentence, write a `Conflict` page (if the bundle's registry
-    lists that type) that links both sides, and link it from the contested page;
-  - wrong or obsolete: deprecate it (see below).
-- When you find a contradiction or a moved source and cannot fix it now, tag the
-  page `needs-review` and say why in the log entry.
-
-## Curation rules
-
-- **Deprecate, don't delete.** A wrong or replaced page gets `status: deprecated` and
-  either `superseded_by: <relative link>` or a `## Deprecation` section saying why.
-  The body must say it too, for readers that ignore frontmatter.
-- **Merge duplicates** into the better page; the other becomes a short deprecated page
-  with `superseded_by` pointing at it. Repoint the links to it.
-- **Split** a page that covers several subjects into one page each; the old path keeps
-  a short page linking to them (deprecated with `superseded_by` when one page replaces it).
-- **Rename or move** a page by leaving a deprecated page at the old path with
-  `superseded_by` to the new one, and repoint the links.
-- **Archive** a deprecated page by moving it under `<Bundle>/archive/` only once nothing
-  links to it (`grep` the bundle for its path; `lint` reports broken links). Archived pages are
-  history: never edit them.
-- Delete a file only when it is unreferenced and a person asked for it.
-- Every curation step is a `log` entry naming the pages involved.
+- **Answer from the pages.** When the wiki does not cover the question, or part of it, say
+  so. Mark anything you add from general knowledge as such.
+- **Read more than the first hit.** Search for other pages on the same subject before you
+  answer, and follow the links that bear on the question.
+- **Say how far to trust each page you use**, and name or link it:
+  - *reviewed* or *unreviewed* (see *Review* in `SCHEMA.md`); say so when it was reviewed only
+    before its last change;
+  - a `draft`, a page tagged `needs-review` or `contested`, or one whose `stale_after` has
+    passed (or cannot be parsed): it needs checking, which does not make it wrong;
+  - a `deprecated` page is not current: follow its `superseded_by`, or look in its body for
+    what replaced it, and say that you did.
+- **When pages disagree**, tell the person, and say which one you followed. Prefer a page
+  that is not deprecated, then a reviewed one, then one that is not past its
+  `stale_after`, then the later `generated.at`.
+- **Give the sources** behind the claims you repeat: the title and URL in the page's
+  `sources` for each footnote.
+- **Answering changes nothing.** To keep an answer the person asks to save, follow
+  *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
 
 ## Pull request rules
 

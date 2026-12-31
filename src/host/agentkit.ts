@@ -5,7 +5,7 @@
  * stands alone):
  *
  *     .agents/skills/
- *       okf-generate/      the official OKF skills, as the plugin pins them
+ *       okf-generate/      the OKF skills, as the plugin ships them
  *       okf-consume/
  *       okf-toolchain/     SKILL.md + okf.js, the toolchain (Node.js only)
  *       .dsh-okf.json      what the plugin wrote, with each file's hash
@@ -27,7 +27,7 @@ import { dirname, join } from 'node:path'
 export const KIT_DIR = '.agents/skills'
 /** The toolchain command, relative to the folder holding AGENTS.md. */
 export const KIT_OKF = `${KIT_DIR}/okf-toolchain/okf.js`
-/** The official skills the kit carries. */
+/** The OKF skills the kit carries. */
 export const KIT_SKILLS = ['okf-generate', 'okf-consume'] as const
 const MANIFEST = '.dsh-okf.json'
 
@@ -113,7 +113,7 @@ function toolchainSkill(version: string | undefined): string {
     '| `links` | Expand `[[slug]]` / `[[slug\\|text]]` shorthand into canonical links. |',
     '| `index` | Regenerate index.md (one per folder). |',
     '| `log "**Update**: …"` | Add a dated entry to log.md. |',
-    '| `lint` | Check the bundle\'s conventions; exit 1 on errors. `lint --official` also runs the official validator (`../okf-generate/scripts/validate.py`, needs Python and PyYAML). |',
+    '| `lint` | Check the bundle against the OKF spec and its own conventions; exit 1 on errors. |',
     '| `move FROM TO` | Move a page (TO ending in `/` keeps its name) and repoint every link to it. |',
     '| `drift` | Check pinned sources; `drift --hash FILE` prints a git `blob:` pin, `drift --sha256 FILE` a `sha256:` pin. |',
     '| `migrate [--dry-run]` | Move an older bundle to OKF v0.3. |',

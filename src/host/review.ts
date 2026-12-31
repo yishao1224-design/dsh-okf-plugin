@@ -348,7 +348,7 @@ export function describeReview(review: ReviewState): string {
   return `unreviewed${by}${tier}${life}`
 }
 
-/** How long a review holds before the page is due for another look, in days. The agent rules (templates/hub/AGENTS.md, knowledge.ts, starter.ts) name it too. */
+/** How long a review holds before the page is due for another look, in days. The shared rules (src/okf/rules.ts) name it too. */
 export const REVIEW_VALID_DAYS = 182
 
 /**

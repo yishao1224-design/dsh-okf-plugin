@@ -59,6 +59,14 @@ function clientExport(exportsField) {
 
 const clientEntry = clientExport(manifest.exports)
 
+// lint reads frontmatter with the `yaml` package, bundled in. Its ES modules let
+// the bundler leave out what is unused; Node would resolve the CommonJS ones,
+// twice the size. Its license asks for its notice in every copy.
+const yaml = {
+  alias: { yaml: fileURLToPath(new URL('./node_modules/yaml/browser/dist/index.js', import.meta.url)) },
+  notice: `/*\nIncludes yaml (https://github.com/eemeli/yaml).\n${readFileSync(new URL('./node_modules/yaml/LICENSE', import.meta.url), 'utf8').trim()}\n*/`,
+}
+
 // Host half: ordinary ESM, no wrapper. `fixedExtension: false` keeps the
 // artifact at the `lib/index.js` this manifest's exports promise (the default
 // for a node-target ESM build is `.mjs`).
@@ -73,6 +81,8 @@ await build({
   clean: false,
   dts: false,
   sourcemap: false,
+  alias: yaml.alias,
+  outputOptions: { footer: yaml.notice },
 })
 
 // The Team Wiki's CI checker: copied into the wiki repository as
@@ -106,7 +116,8 @@ await build({
   clean: false,
   dts: false,
   sourcemap: false,
-  outputOptions: { banner: `#!/usr/bin/env node\n// okf.js TOOLCHAIN_VERSION = "${toolchainVersion}" (OKF toolchain of @local/dsh-okf; generated, do not edit)` },
+  alias: yaml.alias,
+  outputOptions: { banner: `#!/usr/bin/env node\n// okf.js TOOLCHAIN_VERSION = "${toolchainVersion}" (OKF toolchain of @local/dsh-okf; generated, do not edit)`, footer: yaml.notice },
 })
 
 // The team wiki's MCP server: one file, Node built-ins only, run by the
@@ -122,7 +133,8 @@ await build({
   clean: false,
   dts: false,
   sourcemap: false,
-  outputOptions: { banner: `#!/usr/bin/env node\n// wiki-mcp.js (team wiki MCP server of @local/dsh-okf, toolchain ${toolchainVersion}; generated, do not edit)` },
+  alias: yaml.alias,
+  outputOptions: { banner: `#!/usr/bin/env node\n// wiki-mcp.js (team wiki MCP server of @local/dsh-okf, toolchain ${toolchainVersion}; generated, do not edit)`, footer: yaml.notice },
 })
 
 // Browser half: the registered lazy factory.
