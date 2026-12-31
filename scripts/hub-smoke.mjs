@@ -612,7 +612,7 @@ check(status.empty === true, 'refresh keeps it empty')
 status = must(await api('/api/okf/team/setup', { method: 'POST', body: {} }), 'setup')
 check(status.empty === undefined && /^[0-9a-f]{40}$/.test(status.commit ?? '') && status.wikis.length === 0, `set up: ${JSON.stringify(status)}`)
 const tree = git(emptyOrigin, 'ls-tree', '-r', '--name-only', 'main').split('\n')
-check(['AGENTS.md', 'README.md', 'scripts/okf.js', 'skills/okf-generate/SKILL.md', 'skills/okf-generate/scripts/validate.py', 'skills/okf-consume/SKILL.md', 'skills/LICENSE.md', 'published/Projects/.gitkeep', '.github/wiki/check-pr.js', '.github/wiki/workflows/wiki-lint.yml', '.github/wiki/workflows/wiki-auto-merge.yml', '.github/wiki/workflows/wiki-auto-complete-ado.yml', '.github/wiki/workflows/wiki-publish-to-ado.yml'].every(path => tree.includes(path)), `hub skeleton: ${tree.join(', ')}`)
+check(['AGENTS.md', 'README.md', 'scripts/okf.js', 'skills/okf-generate/SKILL.md', 'skills/okf-generate/scripts/validate.py', 'skills/okf-consume/SKILL.md', 'skills/wiki-sync-from-code/SKILL.md', 'skills/wiki-new-project/SKILL.md', 'skills/wiki-review/SKILL.md', 'skills/LICENSE.md', 'published/Projects/.gitkeep', '.github/wiki/check-pr.js', '.github/wiki/workflows/wiki-lint.yml', '.github/wiki/workflows/wiki-auto-merge.yml', '.github/wiki/workflows/wiki-auto-complete-ado.yml', '.github/wiki/workflows/wiki-publish-to-ado.yml'].every(path => tree.includes(path)), `hub skeleton: ${tree.join(', ')}`)
 answer: {
   const again = await api('/api/okf/team/setup', { method: 'POST', body: {} })
   check(again.status === 409 && again.body.error.code === 'not-empty', `a second setup is refused: ${JSON.stringify(again.body)}`)
@@ -737,7 +737,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   check(rules.includes('okf-generate') && !rules.includes('python scripts/okf.py') && rules.includes('## Review rules') && rules.includes('## Curation rules') && rules.includes('| Glossary | `glossary/` |'), `AGENTS.md gets the new rules and keeps its registry: ${rules.slice(0, 300)}`)
   writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term.\nstatus: draft\nupdated: 2026-11-23\n---\n\n# Term\n')
   const refreshed = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr with a refreshed okf.js')
-  check(refreshed.files.includes('scripts/okf.js') && refreshed.files.includes('skills/okf-generate/SKILL.md') && refreshed.files.includes('AGENTS.md') && refreshed.notes.some(note => note.includes('scripts/okf.py is retired')) && refreshed.eligible === false, `the pull request carries the refreshed tooling: ${JSON.stringify({ files: refreshed.files, notes: refreshed.notes, eligible: refreshed.eligible })}`)
+  check(refreshed.files.includes('scripts/okf.js') && refreshed.files.includes('skills/okf-generate/SKILL.md') && refreshed.files.includes('skills/wiki-review/SKILL.md') && refreshed.files.includes('AGENTS.md') && refreshed.notes.some(note => note.includes('scripts/okf.py is retired')) && refreshed.eligible === false, `the pull request carries the refreshed tooling: ${JSON.stringify({ files: refreshed.files, notes: refreshed.notes, eligible: refreshed.eligible })}`)
   // A hub copy that is not older is left alone.
   const newer = ours.replace(/TOOLCHAIN_VERSION = "[\w.-]+"/, 'TOOLCHAIN_VERSION = "2099.01.01"')
   writeFileSync(join(again.workspace, 'scripts', 'okf.js'), newer)

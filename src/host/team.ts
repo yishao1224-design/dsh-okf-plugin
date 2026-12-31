@@ -44,19 +44,20 @@ import { judge } from './eligibility.ts'
 import type { ChangedFile } from './eligibility.ts'
 import { parsePage, text as metaText } from './frontmatter.ts'
 import { parseRemote } from './git.ts'
-import { addRegistryRow, parseRegistry, setRegistryRepos, splitRepos, uniqueRepos } from './registry.ts'
+import { addRegistryRow, parseRegistry, setRegistryRepos, splitRepos, uniqueRepos, wikiSlug } from './registry.ts'
 import { suggestPr } from './summary.ts'
 import type { SummaryFile } from './summary.ts'
 import { adoName, publishedDir, publishedProject, renderBundle, webUrl } from './publish.ts'
-import { fixSourceLinks, mentionsRepo, repoKey, repoLabel, sourceTemplate } from '../shared/gitweb.ts'
+import { repoKey, repoLabel, sourceTemplate } from '../shared/gitweb.ts'
 import type { BundleFile } from './publish.ts'
 import { GitHub, parseGitHubRemote } from './github.ts'
 import type { ChecksState, PullRequest, PullSummary } from './github.ts'
 import { AzureDevOps } from './azure.ts'
 import { canonical, cleanRepoPath, LibraryError, TOKEN_ENV } from './library.ts'
 import type { Library } from './library.ts'
-import { addLogCommit, addLogLine, affectedPages, citedCommit, skillPreamble, dropSchemaCommit, frontmatterOf, linesAbout, logCommit, parseNameStatus as parseCodeChanges, sameCommit, schemaCommit, syncPrompt, type SyncTaskRepo } from './codesync.ts'
-import { describeReview, dropKeys, markReviewed, joinPage, RETIRED_KEYS, reviewState, setKeys, splitPage, stampAgentEdit, today } from './review.ts'
+import { affectedPages, skillPreamble, linesAbout, parseNameStatus as parseCodeChanges, sameCommit, syncPrompt, type SyncTaskRepo } from './codesync.ts'
+import { bundleFrontmatters, recordedCommits, recordSync, setWikiName } from '../okf/sync.ts'
+import { describeReview, markReviewed, REVIEW_VALID_DAYS, reviewState, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
 import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
@@ -261,9 +262,6 @@ const NON_BUNDLE_DIRS = new Set(['.git', '.github', '.claude', '.agents', '.curs
 const PULLS_TTL_MS = 60_000
 /** Pages read per wiki, at most. */
 const PAGE_CAP = 5000
-/** How long a review holds before the page is due for another look. The agent rules (templates/hub/AGENTS.md, knowledge.ts, starter.ts) name it too. */
-const REVIEW_VALID_DAYS = 182
-
 /**
  * Whether a path is a file.
  * @param path - the path.
@@ -289,15 +287,6 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-/**
- * A folder name for a project wiki.
- * @param value - a name or folder.
- * @returns lowercase ASCII letters, digits and dashes.
- */
-export function wikiSlug(value: string): string {
-  return value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 }
 
 /**
@@ -657,50 +646,6 @@ export function openTeam(options: TeamOptions): Team {
   }
 
   /** Every project wiki on the base branch, with counts (cached per commit). */
-  /**
-   * The commit a bundle folder reflects of each code repository: the newest
-   * log.md sync entry (then rotated archive logs, newest year first), else
-   * SCHEMA.md's `code_commit` from earlier syncs (when a project had one
-   * repository, now its first), else the commit its pages cite most.
-   */
-  const recordedCommits = async (dir: string, repos: readonly string[]): Promise<Array<{ readonly commit: string, readonly named: boolean } | undefined>> => {
-    const rotated = (await readdir(join(dir, 'archive')).catch(() => [] as string[])).filter(name => /^log-\d{4}\.md$/.test(name)).sort().reverse()
-    const logs = await Promise.all([join(dir, 'log.md'), ...rotated.map(name => join(dir, 'archive', name))].map(path => readFile(path, 'utf8').catch(() => '')))
-    const out: Array<{ readonly commit: string, readonly named: boolean } | undefined> = repos.map(repo => logCommit(logs, repos, repo))
-    if (out.every(item => item !== undefined)) return out
-    const fromSchema = schemaCommit(await readFile(join(dir, 'SCHEMA.md'), 'utf8').catch(() => ''))
-    if (out.length > 0 && out[0] === undefined && fromSchema !== undefined) out[0] = { commit: fromSchema, named: false }
-    if (out.every(item => item !== undefined)) return out
-    const pages = await bundleFrontmatters(dir)
-    return out.map((item, index) => {
-      if (item !== undefined) return item
-      const repo = repos[index] ?? ''
-      // With several repositories only a link into this one says anything about it.
-      const commit = citedCommit(pages.map(page => repos.length === 1 ? page.frontmatter : page.frontmatter.split('\n').filter(line => mentionsRepo(line, repo)).join('\n')))
-      return commit === undefined ? undefined : { commit, named: false }
-    })
-  }
-
-  /** Every page of a bundle folder (captures and archive left out) with its frontmatter text. */
-  const bundleFrontmatters = async (dir: string): Promise<{ path: string, frontmatter: string }[]> => {
-    const out: { path: string, frontmatter: string }[] = []
-    const walk = async (folder: string, rel: string): Promise<void> => {
-      const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-      for (const entry of entries) {
-        if (out.length >= PAGE_CAP || entry.name.startsWith('.')) continue
-        const path = rel === '' ? entry.name : `${rel}/${entry.name}`
-        if (entry.isDirectory()) {
-          if (rel === '' && (entry.name === 'sources' || entry.name === 'archive')) continue
-          await walk(join(folder, entry.name), path)
-        } else if (entry.name.endsWith('.md')) {
-          out.push({ path, frontmatter: frontmatterOf(await readFile(join(folder, entry.name), 'utf8').catch(() => '')) })
-        }
-      }
-    }
-    await walk(dir, '')
-    return out
-  }
-
   /** A wiki with what Refresh last saw of its code repositories. */
   const withCode = (data: TeamFile, wiki: ProjectWiki): ProjectWiki => {
     if (wiki.code === undefined) return wiki
@@ -812,7 +757,7 @@ export function openTeam(options: TeamOptions): Team {
       const pages = missing ? [] : await readWikiPages(join(mainDir, ...folder.split('/')))
       const published = await publishedOf(project.name)
       const repos = project.repos ?? []
-      const recorded = missing || repos.length === 0 ? undefined : await recordedCommits(join(mainDir, ...folder.split('/')), repos)
+      const recorded = missing || repos.length === 0 ? undefined : recordedCommits(join(mainDir, ...folder.split('/')), repos)
       const code = recorded === undefined ? undefined : repos.map((repo, index) => ({ repo, ...recorded[index] === undefined ? {} : { recorded: recorded[index].commit } }))
       const base: ProjectWiki = { ...project, stats: statsOf(pages), ...missing ? { missing: true } : {}, ...published === undefined ? {} : { published }, ...code === undefined ? {} : { code } }
       statsCache.set(folder, { commit, wiki: base, pages })
@@ -1219,44 +1164,13 @@ export function openTeam(options: TeamOptions): Team {
   }
 
   /**
-   * Record in the workspace's log.md which commit of each repository the wiki
-   * now reflects, and drop the `code_commit` an earlier sync left in SCHEMA.md (once).
-   */
-  const recordCommits = async (record: MaintainRecord, entries: ReadonlyArray<{ commit: string, repo: string, from?: string }>): Promise<void> => {
-    const bundle = join(record.workspace, ...record.wiki.split('/'))
-    const log = join(bundle, 'log.md')
-    let text = await readFile(log, 'utf8').catch(() => undefined)
-    // Each entry goes on top, so the last one written is the project's first repository.
-    for (const entry of [...entries].reverse()) text = addLogCommit(text, entry, today())
-    if (text !== undefined) await writeFile(log, text)
-    // Earlier Initialize runs asked for GitHub-shaped links (`…/_git/<repo>/blob/<sha>/<path>`),
-    // which Azure DevOps answers with a 404: rewrite them while the pages are open anyway.
-    let fixed = 0
-    for (const page of await bundleFrontmatters(bundle)) {
-      const file = join(bundle, ...page.path.split('/'))
-      const text = await readFile(file, 'utf8').catch(() => undefined)
-      if (text === undefined) continue
-      const out = fixSourceLinks(text)
-      if (out.count === 0) continue
-      await writeFile(file, out.text)
-      fixed += out.count
-    }
-    if (fixed > 0) await writeFile(log, addLogLine(await readFile(log, 'utf8'), `* **Fix**: rewrote ${String(fixed)} Azure DevOps source link${fixed === 1 ? '' : 's'} from \`/blob/<sha>/<path>\` to \`?path=/<path>&version=GC<sha>\`, the form Azure DevOps serves.`, today()))
-    const schema = join(bundle, 'SCHEMA.md')
-    const before = await readFile(schema, 'utf8').catch(() => undefined)
-    if (before === undefined) return
-    const after = dropSchemaCommit(before)
-    if (after !== before) await writeFile(schema, after)
-  }
-
-  /**
    * Check out a project's code and write the session's read-through task.
    * @param record - the round.
    * @param ready - the checkouts, when they are already up to date.
    */
   const checkoutCode = async (record: MaintainRecord, ready?: readonly CodeCheckout[]): Promise<NonNullable<MaintainAnswer['initialize']>> => {
     const codes = ready ?? await prepareCode(record)
-    await recordCommits(record, codes.map(code => ({ commit: code.commit, repo: code.url })))
+    recordSync(join(record.workspace, ...record.wiki.split('/')), codes.map(code => ({ commit: code.commit, repo: code.url })))
     const folder = record.wiki
     const several = codes.length > 1
     const [first] = codes
@@ -1324,7 +1238,7 @@ export function openTeam(options: TeamOptions): Team {
       const open = data.maintains.find(record => record.wiki === folder && record.closed === undefined)
       const here = open !== undefined && await exists(join(open.workspace, '.git')) ? open : undefined
       const remotes = codeRemotes(here === undefined ? project.repos ?? [] : await roundRepos(data, here), project.name)
-      const recorded = await recordedCommits(here === undefined ? join(mainDir, ...folder.split('/')) : join(here.workspace, ...folder.split('/')), remotes.map(remote => remote.url))
+      const recorded = recordedCommits(here === undefined ? join(mainDir, ...folder.split('/')) : join(here.workspace, ...folder.split('/')), remotes.map(remote => remote.url))
       if (recorded.some(item => item === undefined)) return undefined
       const heads = await Promise.all(remotes.map(remote => headOf(remote).catch(() => undefined)))
       const same = remotes.flatMap(({ url }, index): SyncedRepo[] => {
@@ -1341,8 +1255,8 @@ export function openTeam(options: TeamOptions): Team {
       const bundle = join(record.workspace, ...record.wiki.split('/'))
       const codes = await prepareCode(record)
       const urls = codes.map(code => code.url)
-      const recorded = await recordedCommits(bundle, urls)
-      const pages = await bundleFrontmatters(bundle)
+      const recorded = recordedCommits(bundle, urls)
+      const pages = bundleFrontmatters(bundle)
       const plan: Array<{ code: CodeCheckout, state: SyncedRepo['state'], task: SyncTaskRepo }> = []
       for (const [index, code] of codes.entries()) {
         const from = recorded[index]?.commit
@@ -1369,7 +1283,7 @@ export function openTeam(options: TeamOptions): Team {
       if (plan.every(item => item.state === 'new')) return { ...info, fallback: true, init: await checkoutCode(record, codes) }
       if (plan.every(item => item.state === 'same')) return { ...info, upToDate: true }
       // An unchanged repository whose commit was only inferred gets its entry too, now that others have one.
-      await recordCommits(record, plan.flatMap(({ code, state, task }, index) => state === 'same' && recorded[index]?.named === true
+      recordSync(join(record.workspace, ...record.wiki.split('/')), plan.flatMap(({ code, state, task }, index) => state === 'same' && recorded[index]?.named === true
         ? []
         : [{ commit: code.commit, repo: code.url, ...state !== 'changed' || task.from === undefined ? {} : { from: task.from } }]))
       const prompt = syncPrompt({ wikiName: record.wikiName, folder: record.wiki, repos: plan.map(item => item.task), agent: options.agentActor })
@@ -1435,8 +1349,7 @@ export function openTeam(options: TeamOptions): Team {
     }
     const opened = await openRound(folder)
     const reviewer = await reviewerId(await load())
-    const due = new Date(Date.now() + REVIEW_VALID_DAYS * 86_400_000)
-    const staleAfter = `${String(due.getFullYear())}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+    const staleAfter = today(new Date(Date.now() + REVIEW_VALID_DAYS * 86_400_000))
     const marked: string[] = []
     const skipped: string[] = []
     await serial(async () => {
@@ -1918,7 +1831,7 @@ export function openTeam(options: TeamOptions): Team {
       await copyFile(file, to)
     }
     const migrated = migrateBundle(target).map(item => item.path)
-    await setWikiName(target, name)
+    setWikiName(target, name)
     const meta = summary === undefined ? { title: name } : { title: name, description: summary }
     writeIndex(target, meta)
     appendLog(target, `**Import**: Moved in from the local knowledge base ${from.name} (${String(files.length)} files${migrated.length > 0 ? `, ${String(migrated.length)} brought to OKF v0.3 by migrate` : ''}).`)
@@ -2037,21 +1950,7 @@ export function openTeam(options: TeamOptions): Team {
     await mkdir(target, { recursive: true })
     if (schemaFrom !== undefined) await copyFile(schemaFrom, join(target, 'SCHEMA.md'))
     initBundle(target, { name, description: summary ?? `The ${name} project wiki: what the project is, how it works, and how the team works on it.` })
-    await setWikiName(target, name)
-  }
-
-  /**
-   * Name the project wiki in its SCHEMA.md (`wiki_name`), without the retired keys a copied one may carry.
-   * @param target - the bundle folder.
-   * @param name - the project's name.
-   */
-  const setWikiName = async (target: string, name: string): Promise<void> => {
-    const schemaPath = join(target, 'SCHEMA.md')
-    const schema = splitPage(await readFile(schemaPath, 'utf8'))
-    if (schema !== undefined) {
-      const values: Record<string, string[]> = { wiki_name: [`wiki_name: ${JSON.stringify(name)}`] }
-      await writeFile(schemaPath, joinPage({ ...schema, block: setKeys(dropKeys(schema.block, RETIRED_KEYS), values) }))
-    }
+    setWikiName(target, name)
   }
 
   /**

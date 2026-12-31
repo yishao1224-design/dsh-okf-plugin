@@ -224,16 +224,17 @@ export function parseNameStatus(raw: string): CodeChange[] {
  */
 export function affectedPages(pages: readonly { path: string, frontmatter: string }[], changes: readonly CodeChange[]): AffectedPage[] {
   const paths = [...new Set(changes.flatMap(change => change.from === undefined ? [change.path] : [change.path, change.from]))]
+  // A link may carry the path percent-encoded (`app/%5Bid%5D/page.tsx`).
+  const named = (text: string, path: string): boolean => {
+    for (let at = text.indexOf(path); at >= 0; at = text.indexOf(path, at + 1)) {
+      // A whole path: not the tail of a longer name, nor the head of one.
+      if (/[\s/'"(:,[=]/.test(text[at - 1] ?? ' ') && /[\s'"),#\]&?}:]/.test(text[at + path.length] ?? ' ')) return true
+    }
+    return false
+  }
   const out: AffectedPage[] = []
   for (const page of pages) {
-    const cites = paths.filter((path) => {
-      const at = page.frontmatter.indexOf(path)
-      if (at < 0) return false
-      // A whole path: not the tail of a longer name, nor the head of one.
-      const before = page.frontmatter[at - 1] ?? ' '
-      const after = page.frontmatter[at + path.length] ?? ' '
-      return /[\s/'"(:,[=]/.test(before) && /[\s'"),#\]&]|$/.test(after)
-    })
+    const cites = paths.filter(path => named(page.frontmatter, path) || named(page.frontmatter, path.split('/').map(encodeURIComponent).join('/')))
     if (cites.length > 0) out.push({ path: page.path, cites })
   }
   return out

@@ -4,6 +4,17 @@ This repository holds the team's knowledge: one [OKF v0.3](https://github.com/op
 bundle per project, registered in the table below. Agents working in a
 project's code repository are pointed here by that repository's own AGENTS.md.
 
+## Workflows
+
+For these jobs, read the skill first and follow it; it names the commands to run.
+Your agent may not load `skills/` on its own, so open the file.
+
+| Job | Skill |
+|---|---|
+| Update a project's wiki after its code changed, or write it from the code for the first time | `skills/wiki-sync-from-code/SKILL.md` |
+| Add a new project to this hub | `skills/wiki-new-project/SKILL.md` |
+| Work through the pages waiting for review with a person | `skills/wiki-review/SKILL.md` |
+
 ## How to use it
 
 1. Find the project in the registry, then read `<Bundle>/SCHEMA.md`, `<Bundle>/index.md`
@@ -17,8 +28,8 @@ project's code repository are pointed here by that repository's own AGENTS.md.
    It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
 3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
    `<Bundle>/SCHEMA.md` (page types, tags, review cycle and Team rules) on top of it.
-   Lay out a new bundle with `node scripts/okf.js init --bundle <Bundle>` first,
-   then fill it in with okf-generate.
+   A new project starts with `node scripts/okf.js new-project`, which lays out its bundle
+   and registers it (see `skills/wiki-new-project/`); then fill it in with okf-generate.
 4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
    before proposing a change, and add a `log` entry per change.
    `--official` adds the official validator, which needs Python 3.9+ and PyYAML.
@@ -79,7 +90,8 @@ older than its `generated.at`. Anything else is unverified, however good it look
   Do it when that person, in the conversation, says which pages, confirms they have read them
   and agree with the content, and gives you their id. Ask for whatever is missing; never take
   an id from git, the login or a commit. On each of those pages, and no other, set the same
-  fields as **Mark reviewed** on DSH's Team Wiki page (which they can also use instead):
+  fields as **Mark reviewed** on DSH's Team Wiki page (which they can also use instead).
+  `node scripts/okf.js mark-reviewed <page>... --by <id> --bundle <Bundle>` does it:
   - add `{ by: "human:<id>", at: "<now, RFC 3339 date-time>" }` at the end of `verified`,
     keeping every earlier entry;
   - `status: stable`;
@@ -91,7 +103,8 @@ older than its `generated.at`. Anything else is unverified, however good it look
   A pull request that records a human review always waits for a person's decision.
 - **The review queue** is every stable page tagged `needs-review`, or whose
   `stale_after` has passed (or cannot be parsed), plus what `node scripts/okf.js drift`
-  reports. Work it by re-reading each page against its sources:
+  reports. `node scripts/okf.js review-queue --bundle <Bundle>` lists it, together with the
+  pages nobody has reviewed yet. Work it by re-reading each page against its sources:
   - still true: change nothing (any edit makes it an unreviewed draft again) and tell
     the person it is ready to be marked reviewed, which also drops the `needs-review` tag;
   - changed: rewrite it as a draft, re-pin the sources you re-read

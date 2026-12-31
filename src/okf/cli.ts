@@ -28,14 +28,29 @@
  *     migrate [--dry-run]                      move the bundle to OKF v0.3
  *     version
  *
+ *   In a team wiki hub (see its skills/wiki-*):
+ *     new-project --name NAME [--repo URL]… [--owner WHO] [--summary TEXT] [--folder DIR]
+ *                                              lay out a project's bundle and register
+ *                                              it in AGENTS.md
+ *     sync-status                              check the project's code out under .code/
+ *                                              and list what changed since the wiki's last
+ *                                              sync, and the pages that cite it
+ *     sync-record                              then, with the pages updated: record the
+ *                                              commits sync-status reported in log.md
+ *     review-queue                             the pages waiting for a person, and why
+ *     mark-reviewed PAGE… --by ID [--stale-after DATE]
+ *                                              record a person's review on pages that
+ *                                              person confirmed
+ *
  * `--bundle` is relative to the current folder; without it the folder itself
  * is the bundle when it holds SCHEMA.md, else its one subfolder that does.
- * Exit 0 on success, 1 when lint finds errors or drift finds moved sources,
- * 2 on a usage problem.
+ * Exit 0 on success, 1 when lint finds errors, drift finds moved sources or
+ * sync-status cannot read a repository, 2 on a usage problem.
  */
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HubError, markPages, newProject, reviewQueue, syncRecord, syncStatus } from './hub.ts'
 import { searchBundle, similarPages } from './search.ts'
 import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
@@ -50,9 +65,14 @@ for (let index = 0; index < rest.length; index += 1) {
   }
   const [key, inline] = arg.slice(2).split(/=(.*)/s, 2)
   const next = rest[index + 1]
-  if (inline !== undefined) flags.set(key ?? '', inline)
-  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash', 'sha256', 'type', 'limit'].includes(key ?? '') && next !== undefined) {
-    flags.set(key ?? '', next)
+  // A project may have several repositories: --repo repeats, kept as the registry writes them.
+  const add = (value: string): void => {
+    const before = flags.get(key ?? '')
+    flags.set(key ?? '', key === 'repo' && typeof before === 'string' ? `${before}<br>${value}` : value)
+  }
+  if (inline !== undefined) add(inline)
+  else if (['bundle', 'name', 'description', 'python', 'validator', 'hash', 'sha256', 'type', 'limit', 'repo', 'owner', 'summary', 'folder', 'by', 'stale-after'].includes(key ?? '') && next !== undefined) {
+    add(next)
     index += 1
   } else flags.set(key ?? '', true)
 }
@@ -68,13 +88,29 @@ const flag = (name: string): string | undefined => {
  */
 function usage(message: string): never {
   console.error(`okf.js: ${message}`)
-  console.error('usage: node okf.js <init|lint|search|similar|index|links|log|move|drift|migrate|version> [--bundle DIR] …')
+  console.error('usage: node okf.js <init|lint|search|similar|index|links|log|move|drift|migrate|version|new-project|sync-status|sync-record|review-queue|mark-reviewed> [--bundle DIR] …')
   process.exit(2)
 }
 
 if (command === undefined) usage('no command')
 if (command === 'version' || command === '--version') {
   console.log(`okf.js ${TOOLCHAIN_VERSION} (OKF ${OKF_VERSION})`)
+  process.exit(0)
+}
+
+if (command === 'new-project') {
+  const words = (name: string): string | undefined => {
+    if (flags.get(name) === true) usage(`--${name} needs a value`)
+    const value = flag(name)
+    return value === undefined ? undefined : unmojibake(value)
+  }
+  const [name, folder, repos, owner, summary] = ['name', 'folder', 'repo', 'owner', 'summary'].map(words)
+  hubCommand(() => {
+    const made = newProject(process.cwd(), { name: name ?? '', ...folder === undefined ? {} : { folder }, ...repos === undefined ? {} : { repos }, ...owner === undefined ? {} : { owner }, ...summary === undefined ? {} : { summary } })
+    console.log(`created ${made.folder}/ (SCHEMA.md, index.md, log.md) and registered it in AGENTS.md`)
+    for (const note of made.notes) console.log(`note: ${note}`)
+    console.log(`next: fill in the Domain and tags in ${made.folder}/SCHEMA.md${repos === undefined ? '' : `, then run 'okf.js sync-status --bundle ${made.folder}' to check out the code and read it through`}`)
+  })
   process.exit(0)
 }
 
@@ -205,8 +241,59 @@ switch (command) {
     if (changed.length > 0 && !dryRun) console.log('next: run links, index and lint, then add a log entry')
     break
   }
+  case 'sync-status': {
+    const failed = hubCommand(() => {
+      const report = syncStatus(root)
+      console.log(report.lines.join('\n'))
+      return report.failed
+    })
+    // Not process.exit: the report can be long, and a pipe on Windows is written asynchronously.
+    process.exitCode = failed > 0 ? 1 : 0
+    break
+  }
+  case 'sync-record': {
+    hubCommand(() => { console.log(syncRecord(root).join('\n')) })
+    break
+  }
+  case 'review-queue': {
+    const queue = reviewQueue(root)
+    const headings = { check: 'Check again against the sources', draft: 'Not reviewed yet' } as const
+    for (const kind of ['check', 'draft'] as const) {
+      const pages = queue.pages.filter(page => page.kind === kind)
+      if (pages.length > 0) console.log(`${headings[kind]} (${String(pages.length)}):\n${pages.map(page => `- ${page.path} — ${page.title}: ${page.reasons.join('; ')}`).join('\n')}\n`)
+    }
+    if (queue.gitUnavailable) console.log('git unavailable; blob: pins not checked')
+    console.log(`review-queue: ${String(queue.pages.length)} page(s) waiting, ${String(queue.reviewed)} reviewed and current`)
+    break
+  }
+  case 'mark-reviewed': {
+    const by = flag('by')
+    if (by === undefined) usage('mark-reviewed needs --by with the id the person gave')
+    if (flags.get('stale-after') === true) usage('--stale-after needs a date, YYYY-MM-DD')
+    hubCommand(() => {
+      const done = markPages(root, positional, unmojibake(by), flag('stale-after'))
+      for (const page of done.marked) console.log(`marked ${page}: reviewed by human:${done.reviewer}, stale after ${done.staleAfter}`)
+      console.log('next: run index and lint, and add a log entry')
+    })
+    break
+  }
   default:
     usage(`unknown command '${command}'`)
+}
+
+/**
+ * Run a hub command, ending with its reason when it cannot go on.
+ * @param work - the command.
+ * @returns what it returns.
+ */
+function hubCommand<T>(work: () => T): T {
+  try {
+    return work()
+  } catch (error) {
+    if (!(error instanceof HubError)) throw error
+    console.error(`okf.js ${command ?? ''}: ${error.message}`)
+    process.exit(2)
+  }
 }
 
 /**
