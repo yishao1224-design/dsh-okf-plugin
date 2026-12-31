@@ -1877,7 +1877,10 @@ export function openTeam(options: TeamOptions): Team {
   /** Files of the retired Python toolchain a hub may still carry. */
   const LEGACY_TOOLING = ['scripts/okf.py']
   /** Files an older plugin put in the hub that its template no longer has. */
-  const RETIRED_CONSUME = ['skills/okf-consume/SKILL.md', 'skills/okf-consume/references/trust.md', 'skills/okf-consume/scripts/scan.py']
+  const RETIRED_SKILL_FILES = [
+    'skills/okf-consume/SKILL.md', 'skills/okf-consume/references/trust.md', 'skills/okf-consume/scripts/scan.py',
+    'skills/okf-generate/references/attested-computations.md', 'skills/okf-generate/references/migration.md',
+  ]
   /** Retired too, but workflows copied to `.github/workflows/` before then read it from the repository. */
   const RETIRED_VALIDATOR = 'skills/okf-generate/scripts/validate.py'
 
@@ -1930,7 +1933,7 @@ export function openTeam(options: TeamOptions): Team {
       await writeFile(target, next)
       changed = true
     }
-    const retired = (await validatorUsers(repo)).length === 0 ? [...RETIRED_CONSUME, RETIRED_VALIDATOR] : RETIRED_CONSUME
+    const retired = (await validatorUsers(repo)).length === 0 ? [...RETIRED_SKILL_FILES, RETIRED_VALIDATOR] : RETIRED_SKILL_FILES
     for (const path of retired) {
       const target = join(repo, ...path.split('/'))
       if (!(await isFile(target))) continue
@@ -2133,7 +2136,7 @@ export function openTeam(options: TeamOptions): Team {
     // What a wiki pull request may carry: the bundle, the project's published pages, and AGENTS.md.
     // A hub without the current toolchain gets the plugin's copy in this pull request (a person merges it once).
     await ensureToolchain(repo)
-    const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING, ...RETIRED_CONSUME, RETIRED_VALIDATOR]
+    const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING, ...RETIRED_SKILL_FILES, RETIRED_VALIDATOR]
     const toolingChanged = parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...toolingPaths]).catch(() => '')).map(change => change.path)
     // AGENTS.md (the registry and the hub's rules) comes along too; judge() then marks the pull request for a person.
     const scope = [...roundPaths(record), ...toolingChanged]

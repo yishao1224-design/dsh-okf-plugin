@@ -725,7 +725,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   writeFileSync(join(plainRound, 'scripts', 'okf.py'), 'TOOLCHAIN_VERSION = "2026.11.25.1"\n')
   writeFileSync(join(plainRound, 'AGENTS.md'), '# Team hub\n\nRun `python scripts/okf.py lint`.\n\n## Project registry\n\n| Project | Bundle |\n|---|---|\n| Glossary | `glossary/` |\n')
   // It also has the skill files an older plugin put there, and a turned-on workflow that reads one of them.
-  const retired = ['skills/okf-consume/SKILL.md', 'skills/okf-consume/references/trust.md', 'skills/okf-consume/scripts/scan.py', 'skills/okf-generate/scripts/validate.py']
+  const retired = ['skills/okf-consume/SKILL.md', 'skills/okf-consume/references/trust.md', 'skills/okf-consume/scripts/scan.py', 'skills/okf-generate/references/attested-computations.md', 'skills/okf-generate/references/migration.md', 'skills/okf-generate/scripts/validate.py']
   const oldWorkflow = '.github/workflows/wiki-lint.yml'
   for (const [path, text] of [...retired.map(path => [path, 'old\n']), [oldWorkflow, 'run: git show "$from:skills/okf-generate/scripts/validate.py"\n']]) {
     mkdirSync(dirname(join(plainRound, path)), { recursive: true })
@@ -743,8 +743,8 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term.\nstatus: draft\nupdated: 2026-11-23\n---\n\n# Term\n')
   const refreshed = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr with a refreshed okf.js')
   check(refreshed.files.includes('scripts/okf.js') && refreshed.files.includes('skills/okf-generate/SKILL.md') && refreshed.files.includes('skills/wiki-review/SKILL.md') && refreshed.files.includes('AGENTS.md') && refreshed.notes.some(note => note.includes('scripts/okf.py is retired')) && refreshed.eligible === false, `the pull request carries the refreshed tooling: ${JSON.stringify({ files: refreshed.files, notes: refreshed.notes, eligible: refreshed.eligible })}`)
-  const validator = retired[3]
-  check(retired.slice(0, 3).every(path => refreshed.files.includes(path) && !existsSync(join(again.workspace, path))), `okf-consume leaves the hub: ${JSON.stringify(refreshed.files)}`)
+  const validator = retired.at(-1)
+  check(retired.slice(0, -1).every(path => refreshed.files.includes(path) && !existsSync(join(again.workspace, path))), `the retired skill files leave the hub: ${JSON.stringify(refreshed.files)}`)
   check(existsSync(join(again.workspace, validator)) && !refreshed.files.includes(validator) && refreshed.notes.some(note => note.includes('validate.py is retired') && note.includes(oldWorkflow)), `validate.py stays while a workflow reads it, and a note says so: ${JSON.stringify(refreshed.notes)}`)
   // Once the workflow is the new one, the next round drops it, though the toolchain is current.
   cpSync(join(again.workspace, '.github', 'wiki', 'workflows', 'wiki-lint.yml'), join(again.workspace, oldWorkflow))

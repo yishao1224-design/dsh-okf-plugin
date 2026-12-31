@@ -2,120 +2,123 @@
 
 *Changed by the dsh-okf plugin from the official okf-generate skill.*
 
-Copy a template, replace each `<placeholder>`, and delete each line that you cannot fill from a source. Each `type` is one that the *Type registry* in the bundle's `SCHEMA.md` lists; the templates use the types that a new bundle starts with. Timestamps and actors are quoted, and links in the body are relative to the file.
+Copy a template, replace each `<placeholder>`, and delete each line and section that you cannot fill from a source. Each `type` is one that the *Type registry* in the bundle's `SCHEMA.md` lists; the templates use the types that a new bundle starts with. Timestamps and actors are quoted, and links in the body are relative to the file.
 
-## Concept that describes an asset
+Never write a password, token or key on a page. Say where it is kept.
+
+## Module
+
+Its frontmatter is the pattern for the other templates, which show only what differs.
 
 ````markdown
 ---
 type: Entity
-title: <Display name>
-description: <One sentence that states what one row represents.>
-resource: https://console.cloud.google.com/bigquery?p=<project>&d=<dataset>&t=<table>
+title: <Module name>
+description: <One sentence that states what the module is responsible for.>
+resource: <URL of its folder in the repository>
 tags: [<tag>, <tag>]
 status: draft
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 sources:
-  - id: <table-schema>
-    resource: https://console.cloud.google.com/bigquery?p=<project>&d=<dataset>&t=<table>
-    title: <Table name> schema in BigQuery
+  - id: <entry-file>
+    resource: <https://host/owner/repo/blob/<commit>/path/to/file>
+    title: <path/to/file>
 ---
 
-<One to three paragraphs: the grain (one row per X), the time range, how people use the table, and caveats such as sampling.>[^<table-schema>]
+# <Module name>
 
-# Schema
+<One to three paragraphs: what it does, what it leaves to other modules, and what to watch out for.>[^<entry-file>]
 
-| Column | Type | Description |
-|---|---|---|
-| `<column>` | `<TYPE>` | <What the column holds.> |
+## Where it starts
 
-# Examples
+| File | What it does |
+|---|---|
+| `<path/to/file>` | <Its part in the module.>[^<entry-file>] |
 
-```sql
-<A realistic query that uses this table.>
+## How it works
+
+<The main flow, step by step, and the decisions that the code alone does not explain.>
+
+## Depends on
+
+- [<Other module>](<other-module>.md): <what for>
+
+## Used by
+
+- [<Other module>](<other-module>.md): <what for>
+
+[^<entry-file>]: <path/to/file>
+````
+
+## Interface
+
+For an HTTP API, a command, an event or a library function that others call.
+
+````markdown
+---
+type: Entity
+title: <Interface name>
+description: <One sentence that states what a caller gets from it.>
+---
+
+# <Interface name>
+
+<What it is for, and who calls it.>[^<source>]
+
+| | |
+|---|---|
+| Address | `<METHOD /path, command or event name>` |
+| Authentication | <How a caller proves who it is, and where to request access.> |
+
+## Parameters
+
+| Name | Type | Required | Meaning |
+|---|---|---|---|
+| `<name>` | `<type>` | <yes or no> | <What it does, and its default.>[^<source>] |
+
+## Result
+
+<What comes back, and the errors that a caller has to handle.>
+
+## Example
+
+```sh
+<A call that works, copied from a source or from a run.>
 ```
-
-[^<table-schema>]: <Table name> schema in BigQuery
 ````
 
-## Concept that describes an idea
+## Deployment
 
 ````markdown
 ---
-type: Concept
-title: <Metric name>
-description: <One sentence that defines the metric.>
-tags: [<tag>]
-status: draft
-generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
-sources:
-  - id: <policy>
-    resource: <URL of the document; a repository file at a commit>
-    title: <Document title>
+type: Entity
+title: <System> on <environment>
+description: <One sentence that states what runs where.>
 ---
 
-# Definition
+# <System> on <environment>
 
-<What the metric measures, and the rules that define it.>[^<policy>]
+<What is deployed, for whom, and what it needs to run.>
 
-[^<policy>]: <Document title>
-````
+| | |
+|---|---|
+| Environment | <Name and purpose> |
+| Address | <URL> |
+| Version | <Version>[^<source>] |
+| Resources | <CPU, memory, GPU, storage>[^<source>] |
+| Configuration | <Where it is kept>[^<source>] |
 
-## Attested Computation
+## Update
 
-Use this template only with a computation from a sanctioned source, in a bundle whose *Type registry* lists `Attested Computation`.
+1. <Step.>
 
-````markdown
----
-type: Attested Computation
-title: <The value that the computation produces>
-description: <One sentence.>
-tags: [<tag>]
-runtime: bigquery
-parameters:
-  - { name: <name>, type: integer, required: true }
-executor:
-  resource: <URL or /path of the run instructions>
-  receipt: [job_id, executed_sql, result]
-attester:
-  resource: <URL or /path of the attester>
-stale_after: "<YYYY-MM-DD at the end of the review cycle>"
-status: draft
-generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
-sources:
-  - id: <sanctioned-source>
-    resource: <URL or /path of the approved query, model, or policy>
-    title: <Title>
----
+## Roll back
 
-# Computation
+1. <Step.>
 
-```sql
-<The sanctioned computation, copied exactly from its source. Each parameter is a bind variable such as @year.>
-```
+## Check that it runs
 
-<The rules that the computation implements.>[^<sanctioned-source>]
-
-[^<sanctioned-source>]: <Title>
-````
-
-For a working executor and attester, see `bundles/acme_retail/skills/run-on-bq.md` and `bundles/acme_retail/attesters/sql_equality.py` in the OKF repository. An attester returns a mapping with `ok` and an optional `reason`.
-
-## Deprecated concept
-
-Use this template to retire a concept, or to keep a short concept at the old path after a move.
-
-````markdown
----
-type: Concept
-title: <Old name>
-description: <One sentence that says the concept is retired and what replaces it.>
-status: deprecated
-superseded_by: /<replacement>.md
-generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
----
-
-This concept is retired. Use [<replacement title>](<replacement>.md). <The reason for the change.>
+<What to open or run, and what a healthy answer looks like.>
 ````
 
 ## Procedure
@@ -124,25 +127,62 @@ This concept is retired. Use [<replacement title>](<replacement>.md). <The reaso
 ---
 type: Concept
 title: "<Task>: <situation>"
-description: <One sentence that states when to use this procedure.>
-tags: [<tag>]
-status: draft
-generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
+description: <One sentence that states when to do this.>
 ---
 
-# Trigger
+# <Task>
 
-<The event or condition that starts the procedure.>
+## When
 
-# Steps
+<The event or condition that starts it, and who may do it.>
 
-1. <Step.>
+## Steps
+
+1. <Step.>[^<source>]
 2. <Step.>
+
+## Check the result
+
+<How to tell that it worked.>
+
+## If it fails
+
+<What to look at, how to undo it, and whom to ask.>
+````
+
+## Idea or decision
+
+````markdown
+---
+type: Concept
+title: <Name>
+description: <One sentence that defines it.>
+---
+
+# <Name>
+
+<What it means here, why it is so, and what follows from it.>[^<source>]
+````
+
+## Deprecated page
+
+Keep a short page like this at the old path when another page takes over.
+
+````markdown
+---
+type: <the type it had>
+title: <Old name>
+description: <One sentence that says the page is retired and what replaces it.>
+status: deprecated
+superseded_by: <replacement>.md
+---
+
+This page is retired. Use [<replacement title>](<replacement>.md). <The reason for the change.>
 ````
 
 ## Index and log files
 
-Do not write these by hand. `okf.js index` writes each `index.md`, and `okf.js log "**Creation**: Added [Orders](orders.md) from the table schema."` adds a `log.md` entry under today's date. Only the frontmatter of the root `index.md` is yours to fill in:
+Do not write these by hand. `okf.js index` writes each `index.md`, and `okf.js log "**Creation**: Added [Refund API](refund-api.md) from the OpenAPI file."` adds a `log.md` entry under today's date. Only the frontmatter of the root `index.md` is yours to fill in:
 
 ````markdown
 ---
