@@ -43,7 +43,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'search',
     title: 'Search the wiki',
-    description: 'Keyword search (BM25) over page titles, descriptions, tags, headings and text; a part of a code name finds the whole (Workbench finds WikiWorkbench). Each hit carries its trust: reviewed or not, lifecycle stage, and whether it is overdue for review. Deprecated and archived pages are left out unless asked for. Read the best hits with read_page before answering.',
+    description: 'Keyword search (BM25) over page titles, descriptions, tags, headings and text; a part of a code name finds the whole (Workbench finds WikiWorkbench). Each hit carries its trust: reviewed or not, lifecycle stage, and whether it is overdue for review. Deprecated and archived pages are left out unless asked for; when one matches, the page that replaced it is returned, with the old page in `replaces`. Read the best hits with read_page before answering.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -268,6 +268,7 @@ function search(wiki: Snapshot, args: Record<string, unknown>): ToolResult {
         score: Math.round(hit.score * 1000) / 1000,
         trust: trust(hit.page),
         snippet: hit.snippet,
+        ...hit.replaces.length === 0 ? {} : { replaces: hit.replaces },
         ...url === undefined ? {} : { url },
       }
     }),

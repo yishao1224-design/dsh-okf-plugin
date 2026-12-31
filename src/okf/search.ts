@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { list, parsePage, text as field } from '../host/frontmatter.ts'
 import { reviewState } from '../host/review.ts'
 import { pageStage, type PageStage } from '../host/stage.ts'
-import { conceptFiles, rel } from './toolchain.ts'
+import { conceptFiles, rel, resolveTarget } from './toolchain.ts'
 
 const CJK = /[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/u
 const WORD = /[\p{L}\p{N}]+/gu
@@ -187,10 +187,58 @@ export function snippet(body: string, query: string, width = 240): string {
   return hit.length > width ? `${hit.slice(0, width - 1)}…` : hit
 }
 
-/** One page of a bundle, as `okf.js search` and `okf.js similar` see it. */
-interface BundlePage extends SearchFields {
-  readonly type: string
+/** What {@link followReplacements} needs of a page. */
+export interface Replaceable {
+  /** Absolute path. */
+  readonly file: string
   readonly stage?: PageStage
+  /** Absolute path of the page its `superseded_by` names. */
+  readonly supersededBy?: string
+}
+
+/**
+ * The current page that replaced a retired one, following `superseded_by` from page to page.
+ * @param page - the page.
+ * @param byFile - every page, by its absolute path.
+ * @returns the replacement; undefined when the page is current, or the trail ends nowhere or in a circle.
+ */
+function replacementOf<T extends Replaceable>(page: T, byFile: ReadonlyMap<string, T>): T | undefined {
+  const seen = new Set<T>()
+  let current: T | undefined = page
+  while (current !== undefined && isRetired(current)) {
+    if (seen.has(current)) return undefined
+    seen.add(current)
+    current = current.supersededBy === undefined ? undefined : byFile.get(current.supersededBy)
+  }
+  return current === page ? undefined : current
+}
+
+/**
+ * Let a match on a retired page count for the page that replaced it, so an old name finds the new page.
+ * @param pages - the pages.
+ * @param scores - the score of each.
+ * @returns the scores with each replacement at least as high as the pages it
+ *   replaced, and per replacement the matching pages it replaced, best first.
+ */
+export function followReplacements<T extends Replaceable>(pages: readonly T[], scores: readonly number[]): { scores: number[], replaced: Map<T, T[]> } {
+  const byFile = new Map(pages.map(page => [page.file, page]))
+  const position = new Map(pages.map((page, index) => [page, index]))
+  const out = [...scores]
+  const replaced = new Map<T, T[]>()
+  const matches = pages.map((page, index) => ({ page, score: scores[index] ?? 0 })).filter(match => match.score > 0).sort((a, b) => b.score - a.score)
+  for (const { page, score } of matches) {
+    const next = replacementOf(page, byFile)
+    const index = next === undefined ? undefined : position.get(next)
+    if (next === undefined || index === undefined) continue
+    out[index] = Math.max(out[index] ?? 0, score)
+    replaced.set(next, [...replaced.get(next) ?? [], page])
+  }
+  return { scores: out, replaced }
+}
+
+/** One page of a bundle, as `okf.js search` and `okf.js similar` see it. */
+interface BundlePage extends SearchFields, Replaceable {
+  readonly type: string
   readonly reviewed: boolean
 }
 
@@ -204,10 +252,14 @@ export interface BundleHit {
   readonly reviewed: boolean
   readonly score: number
   readonly snippet: string
+  /** The retired pages it replaces that match the query. */
+  readonly replaces: readonly string[]
 }
 
 /** A page that may already cover a planned one. */
-export interface SimilarPage extends Omit<BundleHit, 'score' | 'snippet'> {
+export interface SimilarPage extends Omit<BundleHit, 'score' | 'snippet' | 'replaces'> {
+  /** For a retired page, the current page that replaced it. */
+  readonly replacedBy?: string
   /**
    * `same`: its title or file name is the planned name;
    * `similar`: they share much of their wording; `related`: only the text matches.
@@ -227,7 +279,11 @@ function loadPages(root: string): BundlePage[] {
     const path = rel(root, file)
     const tags = list(meta, 'tags')
     const stage = pageStage({ status: field(meta, 'status') ?? 'stable', lifecycle: field(meta, 'lifecycle'), tags, path })
+    const superseded = field(meta, 'superseded_by')
+    const supersededBy = superseded === undefined ? undefined : resolveTarget(superseded, file, root)
     return {
+      file,
+      ...supersededBy === undefined ? {} : { supersededBy },
       path,
       title: field(meta, 'title') ?? headings(body)[0] ?? path,
       description: field(meta, 'description') ?? '',
@@ -250,15 +306,16 @@ function isRetired(page: { readonly stage?: PageStage }): boolean {
 }
 
 /**
- * Search one bundle.
+ * Search one bundle. A retired page that matches brings up the page that replaced it.
  * @param root - the bundle root.
  * @param query - keywords or a short question.
  * @param options - `type` keeps one page type, `limit` the best hits, `deprecated` also returns retired pages.
- * @returns the hits, best first, how many pages match in all, and how many retired ones were left out.
+ * @returns the hits, best first, how many pages match in all, and how many retired ones were left out with no replacement to show.
  */
 export function searchBundle(root: string, query: string, options: { readonly type?: string, readonly limit?: number, readonly deprecated?: boolean } = {}): { hits: BundleHit[], total: number, hidden: number } {
   const pages = loadPages(root)
-  const scores = new Bm25(pages).scores(query)
+  const { scores, replaced } = followReplacements(pages, new Bm25(pages).scores(query))
+  const followed = new Set([...replaced.values()].flat())
   const type = options.type?.trim().toLowerCase()
   const hits: BundleHit[] = []
   let hidden = 0
@@ -266,10 +323,10 @@ export function searchBundle(root: string, query: string, options: { readonly ty
     const score = scores[index] ?? 0
     if (score <= 0 || (type !== undefined && page.type.toLowerCase() !== type)) return
     if (isRetired(page) && options.deprecated !== true) {
-      hidden += 1
+      if (!followed.has(page)) hidden += 1
       return
     }
-    hits.push({ path: page.path, title: page.title, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, score: score * trustWeight(page.reviewed, isRetired(page)), snippet: snippet(page.body, query) })
+    hits.push({ path: page.path, title: page.title, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, score: score * trustWeight(page.reviewed, isRetired(page)), snippet: snippet(page.body, query), replaces: (replaced.get(page) ?? []).map(old => old.path) })
   })
   hits.sort((a, b) => b.score - a.score)
   return { hits: hits.slice(0, options.limit ?? 10), total: hits.length, hidden }
@@ -328,6 +385,7 @@ function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 export function similarPages(root: string, name: string, limit = 5): SimilarPage[] {
   const pages = loadPages(root)
   const scores = new Bm25(pages).scores(name)
+  const byFile = new Map(pages.map(page => [page.file, page]))
   const key = nameKey(name)
   const words = nameWords(name)
   const found: Array<{ page: SimilarPage, rank: number, closeness: number, score: number }> = []
@@ -353,8 +411,9 @@ export function similarPages(root: string, name: string, limit = 5): SimilarPage
       else if (score > 0) match = 'related'
     }
     if (match === undefined) return
+    const replacedBy = replacementOf(page, byFile)?.path
     found.push({
-      page: { path: page.path, title: page.title, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, match },
+      page: { path: page.path, title: page.title, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, match, ...replacedBy === undefined ? {} : { replacedBy } },
       rank: match === 'same' ? 2 : match === 'similar' ? 1 : 0,
       closeness: match === 'related' ? 0 : closeness,
       score,

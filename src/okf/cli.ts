@@ -12,7 +12,9 @@
  *                                              OKF validator (validate.py)
  *     search "QUERY" [--type T] [--limit N] [--deprecated]
  *                                              find pages by keyword, best first;
- *                                              --deprecated also lists retired ones
+ *                                              a retired page brings up the one that
+ *                                              replaced it; --deprecated also lists
+ *                                              the retired ones
  *     similar "TITLE" [--limit N]              before writing a new page: the pages
  *                                              that may already cover it
  *     index                                    regenerate index.md (and one per folder)
@@ -116,8 +118,8 @@ switch (command) {
     if (query === '') usage('search needs a query')
     const type = flag('type')
     const { hits, total, hidden } = searchBundle(root, query, { ...type === undefined ? {} : { type }, limit: limitFlag(10), deprecated: flags.has('deprecated') })
-    for (const hit of hits) console.log(`${pageLine(hit)}${hit.snippet === '' ? '' : `\n    ${hit.snippet}`}`)
-    console.log(`${hits.length === 0 ? '' : '\n'}search: ${String(hits.length)} of ${String(total)} matching page(s)${hidden === 0 ? '' : `; ${String(hidden)} deprecated left out, --deprecated lists them`}`)
+    for (const hit of hits) console.log(`${pageLine(hit)}${hit.replaces.length === 0 ? '' : `, replaces ${hit.replaces.join(', ')}`}${hit.snippet === '' ? '' : `\n    ${hit.snippet}`}`)
+    console.log(`${hits.length === 0 ? '' : '\n'}search: ${String(hits.length)} of ${String(total)} matching page(s)${hidden === 0 ? '' : `; ${String(hidden)} deprecated with no replacement left out, --deprecated lists them`}`)
     break
   }
   case 'similar': {
@@ -125,7 +127,7 @@ switch (command) {
     if (title === '') usage('similar needs the title of the page you plan to write')
     const pages = similarPages(root, title, limitFlag(5))
     const labels = { same: 'SAME NAME', similar: 'SIMILAR', related: 'related' } as const
-    for (const page of pages) console.log(`${labels[page.match]}: ${pageLine(page)}`)
+    for (const page of pages) console.log(`${labels[page.match]}: ${pageLine(page)}${page.replacedBy === undefined ? '' : `, replaced by ${page.replacedBy}`}`)
     const same = pages.some(page => page.match === 'same')
     const close = pages.some(page => page.match === 'similar')
     console.log(`${pages.length === 0 ? '' : '\n'}similar: ${same
