@@ -386,6 +386,9 @@ try {
     run(['index'], ruled)
     result = run(['lint'], ruled)
     check(result.out.includes('lint: 0 error(s), 0 warning(s), 0 info(s)'), `pages that follow the rules lint clean: ${result.out}`)
+    put('flow.md', `status: stable\nstale_after: "2999-01-01"\nverified: [{ by: "human:al", at: "2026-06-02T00:00:00Z" }]\n${by}\nsources: [{ id: s, resource: "https://example.com/a" }]`, 'Fine.[^s] See [good](good.md).')
+    result = run(['lint'], ruled)
+    check(!/flow\.md: (stable|no sources)/.test(result.out), `reviews and sources written on one line count: ${result.out}`)
     put('bare.md', 'tags: [unverified]', 'Text.')
     put('old.md', `status: draft\ncreated: 2026-01-01\n${by}\n${src}`, 'See [past](archive/past.md) and [gone](gone.md).')
     put('unread.md', `status: stable\n${by}\n${src}`, 'Fine.[^s]')
@@ -397,13 +400,13 @@ try {
     put('secret.md', `status: draft\n${by}\n${src}`, `Use ghp_${'a1'.repeat(18)} here.[^s]`)
     result = run(['lint'], ruled)
     for (const want of [
-      /WARN: \/bare\.md: no 'status'/, /WARN: \/bare\.md: no 'generated'/, /WARN: \/bare\.md: no sources/,
+      /WARN: \/bare\.md: no 'status'/, /WARN: \/bare\.md: no 'generated'/, /ERROR: \/bare\.md: no sources/,
       /WARN: \/old\.md: retired 'created'/, /WARN: \/old\.md: links to the archived page \/archive\/past\.md/, /INFO: \/old\.md: links to the deprecated page \/gone\.md/, /INFO: \/old\.md: lists 's' in sources, but no footnote/,
-      /WARN: \/unread\.md: stable, but no person/, /WARN: \/undated\.md: reviewed, but it has no 'stale_after'/, /WARN: \/gone\.md: the body does not link to good\.md/,
+      /ERROR: \/unread\.md: stable, but no person/, /WARN: \/undated\.md: reviewed, but it has no 'stale_after'/, /WARN: \/gone\.md: the body does not link to good\.md/,
       /WARN: \/pins\.md: source \S+blob\/main\/a\.ts is at a branch/, /WARN: \/pins\.md: source \S+GBmain is at a branch/, /WARN: \/pins\.md: source file:\S+ is on one machine/,
       /ERROR: \/secret\.md: it holds what looks like a password/,
     ]) check(want.test(result.out), `${want} in ${result.out}`)
-    check(result.status === 1 && !/GC0123456789abcdef is at/.test(result.out) && !/gone-ok\.md: the body/.test(result.out) && !/archive\/past\.md: (no |the body)/.test(result.out) && !result.out.includes('ghp_') && /lint: 1 error/.test(result.out), `and nothing more: ${result.out}`)
+    check(result.status === 1 && !/GC0123456789abcdef is at/.test(result.out) && !/gone-ok\.md: the body/.test(result.out) && !/archive\/past\.md: (no |the body)/.test(result.out) && !result.out.includes('ghp_') && /lint: 3 error/.test(result.out), `and nothing more: ${result.out}`)
   }
 
   console.log('okf-smoke: OK')

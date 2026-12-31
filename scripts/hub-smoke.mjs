@@ -537,7 +537,8 @@ check(ci.status === 1 && ci.stdout.includes('project wiki: settlement') && ci.st
   }
   const moved = must(await api('/api/okf/team/create', { method: 'POST', body: { name: 'Payouts', template: `import:${added.entry.id}`, repo: 'https://github.acme.com/pay/payouts', owner: '@dave' } }), 'import a local knowledge base')
   const target = join(moved.workspace, 'payouts')
-  check(moved.imported?.name === 'My Notes' && moved.imported.files >= 3 && moved.imported.migrated >= 1 && moved.imported.errors === 0, `import summary: ${JSON.stringify(moved.imported)}`)
+  // The two errors: retries.md is stable with no review, and has no sources. The prompt says what to do about both.
+  check(moved.imported?.name === 'My Notes' && moved.imported.files >= 3 && moved.imported.migrated >= 1 && moved.imported.errors === 2, `import summary: ${JSON.stringify(moved.imported)}`)
   check(existsSync(join(target, 'retries.md')) && !existsSync(join(target, 'scripts')) && !existsSync(join(target, 'AGENTS.md')), 'pages move in; tools and the local AGENTS.md do not')
   const page = readFileSync(join(target, 'retries.md'), 'utf8')
   check(!page.includes('lifecycle:') && page.includes('status: stable'), `migrate folds the legacy key: ${page}`)
@@ -547,7 +548,7 @@ check(ci.status === 1 && ci.stdout.includes('project wiki: settlement') && ci.st
   check(readFileSync(join(target, 'index.md'), 'utf8').includes('retries.md'), 'index.md lists the moved pages')
   const hubAgents = readFileSync(join(moved.workspace, 'AGENTS.md'), 'utf8')
   check(hubAgents.includes('| Payouts | https://github.acme.com/pay/payouts |') && hubAgents.includes('`payouts/`'), `registry row for the moved wiki: ${hubAgents}`)
-  check(moved.setup?.prompt.includes('moved in from the local knowledge base "My Notes"') && moved.setup.prompt.includes('lint --bundle payouts'), `import prompt: ${moved.setup?.prompt}`)
+  check(moved.setup?.prompt.includes('moved in from the local knowledge base "My Notes"') && moved.setup.prompt.includes('lint --bundle payouts') && moved.setup.prompt.includes('becomes a draft'), `import prompt: ${moved.setup?.prompt}`)
   check(existsSync(join(kbRoot, 'retries.md')) && readFileSync(join(kbRoot, 'retries.md'), 'utf8').includes('lifecycle: active'), 'the local folder is left as it is')
   must(await api('/api/okf/team/discard', { method: 'POST', body: { folder: 'payouts', force: true } }), 'discard the import round')
 }

@@ -53,8 +53,11 @@ gives the command that runs \`okf.js\` here.
 ## Sources
 
 - **Cite every claim** with a footnote whose label is the \`id\` of an entry in the page's
-  \`sources\` (\`…excludes tax.[^refund-policy]\`). Lint sees a page without sources and a label
-  without an entry **[lint]**, not whether the source says so. Leave out what no source supports, or ask.
+  \`sources\` (\`…excludes tax.[^refund-policy]\`). A page without sources
+  is an error, a label without an entry a warning **[lint]**; whether the source says so, lint
+  cannot tell. Leave out what no source supports, or ask. When only a person knows it, cite where
+  it is written down (a ticket, the minutes), or keep their note as a \`.txt\` under \`sources/\`.
+  Never invent a source.
 - **Cite a source by its URL; keep no copy.** A Markdown copy, or a \`type: Source\` page, is an
   error **[lint]**. \`sources/\` only keeps files a person hands over (a workbook, PDF, image),
   named \`YYYY-MM-DD-<slug>.<ext>\` **[lint]** and never edited. Over 50 MB, cite the URL instead **[lint]**.
@@ -73,8 +76,8 @@ A page is *reviewed* when its newest \`verified\` entry is by \`human:<id>\` and
 its \`generated.at\`. Anything else is unreviewed, however good it looks.
 
 - **Reviewing is a person's decision.** Never mark a page reviewed, or set \`status: stable\`, on
-  your own initiative. Lint reports a \`stable\` page without a current review **[lint]**; it
-  cannot tell whether the person really agreed.
+  your own initiative. A \`stable\` page without a current review is an error **[lint]**: make it
+  a draft, never add a review to pass lint. Lint cannot tell whether the person really agreed.
 - **Record a review only when that person**, in the conversation, says which pages, confirms they
   read them and agree, and gives you their id. Never take an id from git, the login or a commit.
   \`okf.js mark-reviewed <page>... --by <id>\` then adds the \`verified\` entry, sets \`status: stable\`

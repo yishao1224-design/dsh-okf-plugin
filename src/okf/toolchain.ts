@@ -584,6 +584,11 @@ function teamHub(root: string): boolean {
   }
 }
 
+/** Whether a page's `sources`, in any YAML form, holds an entry with a resource. */
+function hasSources(meta: Readonly<Record<string, unknown>>): boolean {
+  return [meta.sources].flat().some(entry => typeof entry === 'object' && entry !== null && typeof (entry as { resource?: unknown }).resource === 'string')
+}
+
 /** Secrets that are recognisable by their form: private keys, and GitHub, GitLab, AWS, Google, Slack and Anthropic or OpenAI keys. */
 const SECRET_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{35}|xox[abprs]-[A-Za-z0-9-]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,})/
 
@@ -603,16 +608,18 @@ function unpinned(resource: string): boolean {
 
 /**
  * Check a page against the shared rules (rules.ts) that are not already part
- * of the general checks. Only an exposed secret is an error: pages written
- * before a wiki took the rules over must not block its pull requests.
+ * of the general checks. A stable page nobody reviewed, a page
+ * without sources and an exposed secret are errors; the rest are warnings.
+ * Deprecated pages need neither a review nor sources of their own.
  * @param page - the page; not an archived one.
  * @param status - its `status`.
+ * @param hasSources - whether its `sources` name anything.
  * @param inHub - whether it belongs to a team wiki.
  * @param pageOf - the page a link leads to.
  * @param root - the bundle root.
  * @returns the findings, without the page's name.
  */
-function checkRules(page: Page, status: string, inHub: boolean, pageOf: (href: string) => Page | undefined, root: string): { errors: string[], warnings: string[], infos: string[] } {
+function checkRules(page: Page, status: string, hasSources: boolean, inHub: boolean, pageOf: (href: string) => Page | undefined, root: string): { errors: string[], warnings: string[], infos: string[] } {
   const errors: string[] = []
   const warnings: string[] = []
   const infos: string[] = []
@@ -629,11 +636,11 @@ function checkRules(page: Page, status: string, inHub: boolean, pageOf: (href: s
   const retired = RETIRED_KEYS.filter(key => key !== 'lifecycle' && key in page.meta)
   if (status === 'draft' && retired.length > 0) warnings.push(`retired ${retired.map(key => `'${key}'`).join(' and ')}; the page's date is generated.at`)
   if (status === 'stable') {
-    if (reviewState(page.source).tier !== 'human-reviewed') warnings.push('stable, but no person has reviewed it since its last change; make it a draft until one does')
+    if (reviewState(page.source).tier !== 'human-reviewed') errors.push('stable, but no person has reviewed it since its last change; make it a draft until one does')
     else if (text(page.meta, 'stale_after') === undefined) warnings.push("reviewed, but it has no 'stale_after', so it never comes up for review again")
   }
   const entries = sourceEntries(page.source)
-  if (entries.length === 0) warnings.push('no sources; list what it rests on and cite it')
+  if (!hasSources) errors.push('no sources; list what it rests on and cite it, or ask a person where it comes from (never invent one)')
   for (const entry of entries) {
     if (entry.blob === undefined && entry.sha256 === undefined && unpinned(entry.resource)) warnings.push(`source ${entry.resource} is at a branch, not at a commit, so nobody notices when it changes`)
     if (inHub && /^file:/i.test(entry.resource.trim())) warnings.push(`source ${entry.resource} is on one machine; cite a URL the team can open, or hand the file over under sources/`)
@@ -803,7 +810,7 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     if (superseded !== undefined && status !== 'deprecated') warnings.push(`${r}: superseded_by means something only with status: deprecated`)
     if (archived && status !== '' && status !== 'deprecated') warnings.push(`${r}: under /archive/ but status is '${status}'; archived pages are 'deprecated'`)
     if (ruled && !archived) {
-      const found = checkRules(page, status, inHub, (href) => {
+      const found = checkRules(page, status, hasSources(front.meta), inHub, (href) => {
         const target = resolveTarget(href, page.path, root)
         return target === undefined ? undefined : pageAt.get(target)
       }, root)

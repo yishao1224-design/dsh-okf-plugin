@@ -1848,7 +1848,7 @@ export function openTeam(options: TeamOptions): Team {
     `Bring it in line with its SCHEMA.md, changing only \`${record.wiki}/\`:`,
     `- Run \`node ${options.okfScript} lint --bundle ${record.wiki}\` and fix every error; tell me the warnings you leave.`,
     '- Sources must be URLs the team can open: a page citing a file path on this machine, or a repository only I can reach, needs a shared URL (pinned to a commit for a repository file) or a note in the page that the source is not shared.',
-    '- Keep the pages\' content, status and `verified` entries as they are: do not rewrite pages or mark anything reviewed. Update SCHEMA.md\'s Domain for the team, and its Folders if the pages are already grouped by topic.',
+    '- Keep the pages\' content, status and `verified` entries as they are: do not rewrite pages or mark anything reviewed. Two exceptions: a stable page that lint says no person reviewed becomes a draft, and a page without sources gets them (ask me where it comes from; never invent one). Update SCHEMA.md\'s Domain for the team, and its Folders if the pages are already grouped by topic.',
     ...code === undefined
       ? ['When it is ready, tell me; I will press Open pull request.']
       : ['Then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
