@@ -246,7 +246,7 @@ export function affectedPages(pages: readonly { path: string, frontmatter: strin
  * @returns the line.
  */
 export function skillPreamble(folder: string): string {
-  return `Use the official \`okf-generate\` skill for this (load it first): write and change every page of \`${folder}/\` the way it says (OKF v0.3). On top of it, follow the hub's AGENTS.md (its writing, review and curation rules) and \`${folder}/SCHEMA.md\` (page types, tags, review cycle). Every page's \`type\` comes from SCHEMA.md's Type registry, spelled as listed: never make up a type (okf-generate's example types do not apply); when none fits, ask me, and add one to the registry only after I agree.`
+  return `Use the official \`okf-generate\` skill for this (load it first): write and change every page of \`${folder}/\` the way it says (OKF v0.3). On top of it, follow the hub's AGENTS.md (its writing, review and curation rules) and \`${folder}/SCHEMA.md\` (page types, properties, tags, review cycle). Every page's \`type\` comes from SCHEMA.md's Type registry, spelled as listed: never make up a type (okf-generate's example types do not apply); when none fits, ask me, and add one to the registry only after I agree. Never make up a frontmatter property either: besides OKF's own, use only those in SCHEMA.md's Property registry, for the page types it names (okf-generate's freedom to add extension keys does not apply). Facts such as versions, sizes, endpoints and states go in the body, in a table with citations. When a property is really needed, ask me, and add it to the registry only after I agree, before any page uses it.`
 }
 
 /** One code repository in a sync task. */
