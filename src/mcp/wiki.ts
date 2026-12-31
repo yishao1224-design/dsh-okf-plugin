@@ -49,7 +49,6 @@ export interface Page {
   readonly path: string
   readonly file: string
   readonly title: string
-  readonly aliases: string[]
   readonly description: string
   readonly type: string
   readonly tags: string[]
@@ -191,7 +190,6 @@ function loadPage(project: Project, file: string, now: number): Page | undefined
     path,
     file,
     title: text(parsed.meta, 'title') ?? /^#\s+(.+)$/m.exec(parsed.body)?.[1]?.trim() ?? path,
-    aliases: list(parsed.meta, 'aliases'),
     description: text(parsed.meta, 'description') ?? '',
     type,
     tags,

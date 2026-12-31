@@ -241,12 +241,12 @@ try {
   result = run(['lint'], local)
   check(/WARN: \/widget\.md: source file sources\/2026-12-09-note\.txt has no sha256/.test(result.out), `lint warns on a sources/ file without sha256: ${result.out}`)
 
-  // search and similar: code names, aliases, headings, Chinese, retired pages.
+  // search and similar: code names, headings, Chinese, retired pages.
   const find = join(work, 'find')
   mkdirSync(join(find, 'archive'), { recursive: true })
   run(['init', '--name', 'Find KB'], find)
   const page = (path, front, body) => writeFileSync(join(find, path), ['---', 'type: Concept', ...front, '---', '', body, ''].join('\n'))
-  page('wiki-workbench.md', ['title: WikiWorkbench', 'description: The sidebar page.', 'status: draft', 'aliases: [Team Wiki page, 工作台]'], '# WikiWorkbench\n\nOpened from the sidebar.')
+  page('wiki-workbench.md', ['title: WikiWorkbench', 'description: The sidebar page.', 'status: draft'], '# WikiWorkbench\n\nOpened from the sidebar.')
   page('refunds.md', ['title: Refund policy', 'description: When money goes back.', 'status: stable'], '# Refund policy\n\n## Chargeback window\n\nSixty days.')
   page('ledger.md', ['title: Ledger', 'description: Bookkeeping.', 'status: stable'], '# Ledger\n\nA chargeback is booked here.\n\n```sh\n# Nightly export\n```')
   page('refund-flow-zh.md', ['title: 退款流程说明', 'description: 退款如何处理', 'status: stable'], '# 退款流程说明\n\n先审核，再打款。')
@@ -255,7 +255,7 @@ try {
   const lines = args => run(args, find).out.split('\n').filter(line => line !== '')
   check(lines(['search', 'workbench'])[0].startsWith('/wiki-workbench.md — WikiWorkbench (Concept, draft, unreviewed)'), `a part of a code name finds the page: ${lines(['search', 'workbench'])}`)
   check(lines(['search', 'wikiworkbench'])[0].startsWith('/wiki-workbench.md'), 'the whole code name still finds the page')
-  check(lines(['search', '工作台'])[0].startsWith('/wiki-workbench.md'), 'an alias finds the page')
+  check(lines(['search', '退款'])[0].startsWith('/refund-flow-zh.md'), 'Chinese search')
   const chargeback = lines(['search', 'chargeback']).filter(line => line.startsWith('/'))
   check(chargeback.length === 2 && chargeback[0].startsWith('/refunds.md'), `a heading outranks body text: ${chargeback}`)
   const ledger = run(['search', 'ledger'], find)
@@ -265,7 +265,7 @@ try {
   check(lines(['search', 'ledger', '--deprecated', '--limit', '1']).filter(line => line.startsWith('/')).length === 1, '--limit')
   check(run(['search', 'ledger', '--type', 'Entity'], find).out.includes('0 of 0'), '--type')
   check(run(['search', 'ledger', '--limit', '0'], find).status === 2 && run(['search'], find).status === 2 && run(['similar'], find).status === 2, 'usage errors')
-  for (const name of ['Wiki Workbench', 'wiki-workbench', 'WikiWorkbench', 'team wiki page', '工作台']) {
+  for (const name of ['Wiki Workbench', 'wiki-workbench', 'WikiWorkbench']) {
     check(lines(['similar', name])[0].startsWith('SAME NAME: /wiki-workbench.md'), `similar ${name}: ${lines(['similar', name])}`)
   }
   for (const [name, path] of [['Refunds policy for cards', '/refunds.md'], ['退款流程', '/refund-flow-zh.md'], ['Chargeback window', '/refunds.md']]) {

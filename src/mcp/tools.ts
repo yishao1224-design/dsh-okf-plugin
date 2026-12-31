@@ -43,7 +43,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'search',
     title: 'Search the wiki',
-    description: 'Keyword search (BM25) over page titles, aliases, descriptions, tags, headings and text; a part of a code name finds the whole (Workbench finds WikiWorkbench). Each hit carries its trust: reviewed or not, lifecycle stage, and whether it is overdue for review. Deprecated and archived pages are left out unless asked for. Read the best hits with read_page before answering.',
+    description: 'Keyword search (BM25) over page titles, descriptions, tags, headings and text; a part of a code name finds the whole (Workbench finds WikiWorkbench). Each hit carries its trust: reviewed or not, lifecycle stage, and whether it is overdue for review. Deprecated and archived pages are left out unless asked for. Read the best hits with read_page before answering.',
     inputSchema: {
       type: 'object',
       properties: {

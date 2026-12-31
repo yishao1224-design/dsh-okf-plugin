@@ -41,9 +41,6 @@ project's code repository are pointed here by that repository's own AGENTS.md.
   `okf-generate` do not apply here. Never make up a type: when none fits, ask the
   person, and add a new type to the registry only after they agree, before any page
   uses it. `okf.js lint` fails on an unlisted type.
-- When readers also know a page's subject by another name (an abbreviation, a code name,
-  the name in another language), list it: `aliases: [<name>, …]`. Search and the
-  duplicate check use it.
 - Cite each claim with a footnote whose label is a `sources[].id` (`[^id]`), and link
   pages with relative links.
 - **No captures in git.** Cite every source by its URL in the page's `sources[].resource`

@@ -125,7 +125,7 @@ switch (command) {
     if (title === '') usage('similar needs the title of the page you plan to write')
     const pages = similarPages(root, title, limitFlag(5))
     const labels = { same: 'SAME NAME', similar: 'SIMILAR', related: 'related' } as const
-    for (const page of pages) console.log(`${labels[page.match]}: ${pageLine(page)}${page.aliases.length === 0 ? '' : `, aliases: ${page.aliases.join(', ')}`}`)
+    for (const page of pages) console.log(`${labels[page.match]}: ${pageLine(page)}`)
     const same = pages.some(page => page.match === 'same')
     const close = pages.some(page => page.match === 'similar')
     console.log(`${pages.length === 0 ? '' : '\n'}similar: ${same

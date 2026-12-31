@@ -7,7 +7,7 @@
  * its parts (`WikiWorkbench` → `wikiworkbench`, `wiki`, `workbench`). A run of
  * CJK characters becomes its character bigrams (a lone character stays
  * itself), so Chinese and Japanese text matches without a dictionary. Fields
- * are weighted by repeating their tokens: title and aliases ×3, description,
+ * are weighted by repeating their tokens: title ×3, description,
  * tags and headings ×2, path and body ×1.
  *
  * @module
@@ -95,8 +95,6 @@ export function trustWeight(reviewed: boolean, retired: boolean): number {
 /** The text of one document, by field. */
 export interface SearchFields {
   readonly title: string
-  /** Other names of the page (`aliases:`). */
-  readonly aliases: readonly string[]
   readonly description: string
   readonly tags: readonly string[]
   readonly path: string
@@ -119,7 +117,7 @@ export class Bm25 {
   constructor(docs: readonly SearchFields[], private readonly k1 = 1.2, private readonly b = 0.75) {
     for (const doc of docs) {
       const tokens = [
-        ...repeat(tokenize([doc.title, ...doc.aliases].join(' ')), 3),
+        ...repeat(tokenize(doc.title), 3),
         ...repeat(tokenize(`${doc.description} ${doc.tags.join(' ')}`), 2),
         ...tokenize(doc.path.replace(/[/_.-]/g, ' ')),
         ...tokenize(doc.body),
@@ -210,9 +208,8 @@ export interface BundleHit {
 
 /** A page that may already cover a planned one. */
 export interface SimilarPage extends Omit<BundleHit, 'score' | 'snippet'> {
-  readonly aliases: readonly string[]
   /**
-   * `same`: its title, an alias or its file name is the planned name;
+   * `same`: its title or file name is the planned name;
    * `similar`: they share much of their wording; `related`: only the text matches.
    */
   readonly match: 'same' | 'similar' | 'related'
@@ -233,7 +230,6 @@ function loadPages(root: string): BundlePage[] {
     return {
       path,
       title: field(meta, 'title') ?? headings(body)[0] ?? path,
-      aliases: list(meta, 'aliases'),
       description: field(meta, 'description') ?? '',
       tags,
       type: field(meta, 'type') ?? '',
@@ -284,14 +280,14 @@ const FILLER = new Set(['an', 'and', 'are', 'as', 'at', 'by', 'do', 'does', 'for
 
 /** From this share of common words on, two names count as similar. */
 const SIMILAR_NAMES = 0.45
-/** From this share of the planned name's words found in a page's title, aliases and one heading on, the page counts as similar. */
+/** From this share of the planned name's words found in a page's title and one heading on, the page counts as similar. */
 const SIMILAR_COVERAGE = 0.6
 
 /**
  * A name reduced to what must be equal for two names to be the same: case,
  * spacing and punctuation do not count (`Wiki Workbench`, `wiki-workbench`,
  * `WikiWorkbench`), but digits stay apart (`1.1` is not `11`) and so do `C++` and `C#`.
- * @param name - a title, alias or file stem.
+ * @param name - a title or file stem.
  * @returns the key.
  */
 function nameKey(name: string): string {
@@ -300,7 +296,7 @@ function nameKey(name: string): string {
 
 /**
  * The words of a name that carry its meaning: code names split, filler dropped, English plurals folded.
- * @param name - a title, alias, file stem or heading.
+ * @param name - a title, file stem or heading.
  * @returns the words.
  */
 function nameWords(name: string): Set<string> {
@@ -337,7 +333,7 @@ export function similarPages(root: string, name: string, limit = 5): SimilarPage
   const found: Array<{ page: SimilarPage, rank: number, closeness: number, score: number }> = []
   pages.forEach((page, index) => {
     const stem = page.path.replace(/^.*\//, '').replace(/\.md$/i, '')
-    const names = [page.title, ...page.aliases, stem]
+    const names = [page.title, stem]
     const score = scores[index] ?? 0
     let closeness = 0
     let match: SimilarPage['match'] | undefined
@@ -358,7 +354,7 @@ export function similarPages(root: string, name: string, limit = 5): SimilarPage
     }
     if (match === undefined) return
     found.push({
-      page: { path: page.path, title: page.title, aliases: page.aliases, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, match },
+      page: { path: page.path, title: page.title, type: page.type, ...page.stage === undefined ? {} : { stage: page.stage }, reviewed: page.reviewed, match },
       rank: match === 'same' ? 2 : match === 'similar' ? 1 : 0,
       closeness: match === 'related' ? 0 : closeness,
       score,
