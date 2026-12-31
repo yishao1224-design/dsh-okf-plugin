@@ -277,7 +277,7 @@ check(init.sync?.fallback === true && init.sync.repos.length === 1 && init.sync.
 check(init.record.id === record.id && initCode?.code === '.code/payments' && initCode.repo === 'https://github.acme.com/pay/payments-service' && /^[0-9a-f]{40}$/.test(initCode.commit), `initialize: ${JSON.stringify(init.initialize ?? init)}`)
 check(existsSync(join(ws, '.code', 'payments', 'src', 'main.ts')) && /^\/\.code\/$/m.test(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')) && !git(ws, 'status', '--porcelain').includes('.code'), 'the code is checked out and ignored')
 const prompt = init.initialize?.prompt ?? ''
-check(prompt.startsWith('Use the `okf-generate` skill') && prompt.includes("hub's AGENTS.md"), `the Initialize task names the skill and the rules: ${prompt.slice(0, 300)}`)
+check(prompt.startsWith('First read `payments/SCHEMA.md`') && prompt.includes('use the `okf-generate` skill') && prompt.includes("hub's AGENTS.md"), `the Initialize task names the skill and the rules: ${prompt.slice(0, 300)}`)
 check(prompt.includes('`.code/payments/`') && prompt.includes('`payments/`') && prompt.includes('status: draft') && !prompt.includes('lifecycle') && prompt.includes('generated: { by: "dsh/smoke"') && prompt.includes('footnote') && prompt.includes(`https://github.acme.com/pay/payments-service/blob/${initCode?.commit ?? ''}/<path>`) && prompt.includes('Never edit anything under `.code/`'), `prompt: ${prompt}`)
 const newestSync = text => /`code_commit:\s*([0-9a-f]{7,40})`/.exec(text)?.[1]
 let paymentsLog = readFileSync(join(ws, 'payments', 'log.md'), 'utf8')
@@ -326,7 +326,7 @@ writeFileSync(join(ws, 'payments', 'concepts', 'legacy.md'), [
 const synced = must(await api('/api/okf/team/sync', { method: 'POST', body: { folder: 'payments' } }), 'sync')
 check(synced.record?.id === record.id && synced.sync?.repos[0]?.from === codeBefore && synced.sync.repos[0].to === codeAfter && synced.sync.files === 2 && synced.sync.pages === 1, `sync: ${JSON.stringify(synced.sync)}`)
 const syncTask = synced.initialize?.prompt ?? ''
-check(syncTask.startsWith('Use the `okf-generate` skill') && syncTask.includes('at: "<now as an RFC 3339 date-time>"'), `the sync task names the skill: ${syncTask.slice(0, 300)}`)
+check(syncTask.startsWith('First read `payments/SCHEMA.md`') && syncTask.includes('use the `okf-generate` skill') && syncTask.includes('at: "<now as an RFC 3339 date-time>"'), `the sync task names the skill: ${syncTask.slice(0, 300)}`)
 check(syncTask.includes('- concepts/overview.md: src/main.ts') && syncTask.includes('- modified: src/main.ts') && syncTask.includes('- added: src/refund.ts') && syncTask.includes('Pay an amount; add refunds') && syncTask.includes(`blob/${codeAfter}/<path>`), `sync task: ${syncTask}`)
 paymentsLog = readFileSync(join(ws, 'payments', 'log.md'), 'utf8')
 check(newestSync(paymentsLog) === codeAfter && paymentsLog.includes(`(was ${codeBefore.slice(0, 10)}).`) && existsSync(join(ws, '.code', 'payments', 'src', 'refund.ts')), 'the workspace log records the new commit and the workspace has the new code')
@@ -739,7 +739,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   const again = must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'glossary' } }), 'maintain with an older hub okf.js')
   check(readFileSync(join(again.workspace, 'scripts', 'okf.js'), 'utf8') === ours && !existsSync(join(again.workspace, 'scripts', 'okf.py')), 'the older okf.js is refreshed from the plugin and okf.py is dropped')
   const rules = readFileSync(join(again.workspace, 'AGENTS.md'), 'utf8')
-  check(rules.includes('okf-generate') && !rules.includes('python scripts/okf.py') && rules.includes('## Review rules') && rules.includes('## Curation rules') && rules.includes('| Glossary | `glossary/` |'), `AGENTS.md gets the new rules and keeps its registry: ${rules.slice(0, 300)}`)
+  check(rules.includes('okf-generate') && !rules.includes('python scripts/okf.py') && rules.includes('SCHEMA.md` first') && rules.includes('## Pull request rules') && rules.includes('| Glossary | `glossary/` |'), `AGENTS.md gets the new rules and keeps its registry: ${rules.slice(0, 300)}`)
   writeFileSync(join(again.workspace, 'glossary', 'concepts', 'term.md'), '---\ntype: Concept\ntitle: Term\ndescription: A term.\nstatus: draft\nupdated: 2026-11-23\n---\n\n# Term\n')
   const refreshed = must(await api('/api/okf/team/open-pr', { method: 'POST', body: { id: again.record.id } }), 'open-pr with a refreshed okf.js')
   check(refreshed.files.includes('scripts/okf.js') && refreshed.files.includes('skills/okf-generate/SKILL.md') && refreshed.files.includes('skills/wiki-review/SKILL.md') && refreshed.files.includes('AGENTS.md') && refreshed.notes.some(note => note.includes('scripts/okf.py is retired')) && refreshed.eligible === false, `the pull request carries the refreshed tooling: ${JSON.stringify({ files: refreshed.files, notes: refreshed.notes, eligible: refreshed.eligible })}`)
@@ -760,7 +760,7 @@ check(again2.created === false && again2.record.id === round2.record.id, 'an ope
   writeFileSync(join(again.workspace, 'AGENTS.md'), '# Team hub\n\nRun `node scripts/okf.js lint`.\n\n## Project registry\n\n| Project | Bundle |\n|---|---|\n| Glossary | `glossary/` |\n')
   must(await api('/api/okf/team/maintain', { method: 'POST', body: { folder: 'glossary' } }), 'maintain with an older okf.js and older rules')
   const updated = readFileSync(join(again.workspace, 'AGENTS.md'), 'utf8')
-  check(readFileSync(join(again.workspace, 'scripts', 'okf.js'), 'utf8') === ours && updated.includes('## Review rules') && updated.includes('## Pull request rules') && !updated.includes('Run `node scripts/okf.js lint`.') && updated.includes('| Glossary | `glossary/` |'), `an older okf.js hub gets the current AGENTS.md rules: ${updated.slice(0, 200)}`)
+  check(readFileSync(join(again.workspace, 'scripts', 'okf.js'), 'utf8') === ours && updated.includes('SCHEMA.md` first') && updated.includes('## Pull request rules') && !updated.includes('Run `node scripts/okf.js lint`.') && updated.includes('| Glossary | `glossary/` |'), `an older okf.js hub gets the current AGENTS.md rules: ${updated.slice(0, 200)}`)
   // Merged on GitHub while the session is open: the dialog's changes notice it without the Team Wiki page.
   {
     const merged = pulls.find(pull => pull.number === refreshed.pr?.number)

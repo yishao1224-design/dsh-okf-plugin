@@ -52,6 +52,10 @@ try {
   const index = readFileSync(join(kb, 'index.md'), 'utf8')
   check(index.startsWith('---\n') && index.includes('okf_version: "0.3"') && index.includes('title: "Demo KB"') && index.includes('description: "A demo."'), `root index frontmatter ${index}`)
 
+  // The general checks first, in a bundle without the shared Team rules; those have their own part at the end.
+  const fullSchema = readFileSync(join(kb, 'SCHEMA.md'), 'utf8')
+  writeFileSync(join(kb, 'SCHEMA.md'), fullSchema.replace(/<!-- okf\.js rules [\s\S]*rules end -->\n/, ''))
+
   // A page written with a wiki-link and a footnote citation.
   mkdirSync(join(kb, 'sources'))
   writeFileSync(join(kb, 'sources', '2026-12-09-note.txt'), 'Widgets are blue.\n')
@@ -340,6 +344,67 @@ try {
   result = run(['lint', '--bundle', legacy])
   check(result.out.includes('lint: 0 error(s)'), `the migrated bundle lints clean ${result.out}`)
   check(run(['migrate', '--bundle', legacy]).out.includes('migrate: 0 file(s)'), 'migrate is idempotent')
+
+  // Its own scope: the checks above use some of the same names.
+  {
+    // The shared Team rules: `rules` puts them in SCHEMA.md and touches nothing else.
+    const ruled = join(work, 'hub', 'ruled')
+    mkdirSync(ruled, { recursive: true })
+    run(['init', '--name', 'Ruled'], ruled)
+    const seed = readFileSync(join(ruled, 'SCHEMA.md'), 'utf8')
+    const block = run(['rules', '--print'], ruled).out.trim()
+    check(seed.includes(block) && run(['rules'], ruled).out.includes('up to date'), 'a new SCHEMA.md has the current rules')
+    const inSchema = text => writeFileSync(join(ruled, 'SCHEMA.md'), text)
+    const schemaNow = () => readFileSync(join(ruled, 'SCHEMA.md'), 'utf8')
+    const behind = () => /WARN: \/SCHEMA\.md: its Team rules are behind/.test(run(['lint'], ruled).out)
+    check(!behind(), 'nothing to say about current rules')
+    const mine = seed.replace('*(one paragraph', 'Mine. *(one paragraph').replace('# Project rules\n\n*(none yet)*', '# Project rules\n\n- Ask Bob.')
+    inSchema(mine.replace('Never make one up.', 'Make some up.'))
+    check(behind(), 'an edited or older rules section is reported')
+    run(['rules'], ruled)
+    check(schemaNow() === mine, 'rules restores the section and keeps the rest')
+    inSchema(mine.replace(/rules \d{4}\./, 'rules 2999.').replace('Never make one up.', 'New text.'))
+    check(!behind() && run(['rules'], ruled).out.includes('newer') && schemaNow().includes('New text.'), 'rules from a newer toolchain are left alone')
+    const old = seed.replace(/<!-- okf\.js rules [\s\S]*$/, '# Team rules\n\n- **Drafts first.** Old\n  text.\n- **Ask Bob first.** He\n  knows.\n- **Link** pages.\n\n# Tag extras\n\nKept.\n')
+    inSchema(old.replace(/\n/g, '\r\n'))
+    check(behind(), 'a section from before the marks is reported')
+    result = run(['rules'], ruled)
+    const moved = schemaNow()
+    const expected = old.replace(/# Team rules[\s\S]*(?=# Tag extras)/, () => `${block}\n\n# Project rules\n\n- **Ask Bob first.** He\n  knows.\n\n`)
+    check(moved === expected.replace(/\n/g, '\r\n') && result.out.includes('Ask Bob first'), `own rules move to Project rules, line ends stay: ${moved.slice(-900)}`)
+    inSchema(seed)
+
+    // What lint checks of them, in a bundle that belongs to a hub.
+    writeFileSync(join(work, 'hub', 'AGENTS.md'), '# Hub\n\n## Project registry\n')
+    mkdirSync(join(ruled, 'archive'))
+    const by = 'generated: { by: "a/b", at: "2026-06-01T00:00:00Z" }'
+    const src = 'sources:\n  - { id: s, resource: "https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.ts" }'
+    const put = (name, front, body) => writeFileSync(join(ruled, name), `---\ntype: Concept\ntitle: ${name}\ndescription: D.\n${front}\n---\n\n# T\n\n${body}\n`)
+    const reviewed = 'status: stable\nverified:\n  - { by: "human:al", at: "2026-06-02T00:00:00Z" }'
+    put('good.md', `${reviewed}\nstale_after: "2999-01-01"\n${by}\n${src}`, 'Fine.[^s] See [draft](draft.md).\n\n[^s]: a.ts')
+    put('draft.md', `status: draft\n${by}\n${src}`, 'Fine.[^s] See [good](good.md).\n\n[^s]: a.ts')
+    run(['index'], ruled)
+    result = run(['lint'], ruled)
+    check(result.out.includes('lint: 0 error(s), 0 warning(s), 0 info(s)'), `pages that follow the rules lint clean: ${result.out}`)
+    put('bare.md', 'tags: [unverified]', 'Text.')
+    put('old.md', `status: draft\ncreated: 2026-01-01\n${by}\n${src}`, 'See [past](archive/past.md) and [gone](gone.md).')
+    put('unread.md', `status: stable\n${by}\n${src}`, 'Fine.[^s]')
+    put('undated.md', `${reviewed}\n${by}\n${src}`, 'Fine.[^s]')
+    put('gone.md', 'status: deprecated\nsuperseded_by: good.md', 'Replaced.')
+    put('gone-ok.md', 'status: deprecated\nsuperseded_by: good.md', 'See [good](good.md).')
+    put('archive/past.md', 'status: deprecated\nsuperseded_by: ../good.md', 'Gone.')
+    put('pins.md', `status: draft\n${by}\nsources:\n  - { id: a, resource: "https://github.com/o/r/blob/main/a.ts" }\n  - { id: b, resource: "https://dev.azure.com/o/p/_git/r?path=/a.ts&version=GBmain" }\n  - { id: c, resource: "https://dev.azure.com/o/p/_git/r?path=/a.ts&version=GC0123456789abcdef" }\n  - { id: d, resource: "file:///tmp/x.txt" }`, 'x[^a] x[^b] x[^c] x[^d]')
+    put('secret.md', `status: draft\n${by}\n${src}`, `Use ghp_${'a1'.repeat(18)} here.[^s]`)
+    result = run(['lint'], ruled)
+    for (const want of [
+      /WARN: \/bare\.md: no 'status'/, /WARN: \/bare\.md: no 'generated'/, /WARN: \/bare\.md: no sources/,
+      /WARN: \/old\.md: retired 'created'/, /WARN: \/old\.md: links to the archived page \/archive\/past\.md/, /INFO: \/old\.md: links to the deprecated page \/gone\.md/, /INFO: \/old\.md: lists 's' in sources, but no footnote/,
+      /WARN: \/unread\.md: stable, but no person/, /WARN: \/undated\.md: reviewed, but it has no 'stale_after'/, /WARN: \/gone\.md: the body does not link to good\.md/,
+      /WARN: \/pins\.md: source \S+blob\/main\/a\.ts is at a branch/, /WARN: \/pins\.md: source \S+GBmain is at a branch/, /WARN: \/pins\.md: source file:\S+ is on one machine/,
+      /ERROR: \/secret\.md: it holds what looks like a password/,
+    ]) check(want.test(result.out), `${want} in ${result.out}`)
+    check(result.status === 1 && !/GC0123456789abcdef is at/.test(result.out) && !/gone-ok\.md: the body/.test(result.out) && !/archive\/past\.md: (no |the body)/.test(result.out) && !result.out.includes('ghp_') && /lint: 1 error/.test(result.out), `and nothing more: ${result.out}`)
+  }
 
   console.log('okf-smoke: OK')
 } finally {

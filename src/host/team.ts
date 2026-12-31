@@ -1194,7 +1194,7 @@ export function openTeam(options: TeamOptions): Team {
       '- the data model and the important entities;',
       '- how to build, run, test and deploy it, with the exact commands;',
       '- conventions, pitfalls and open questions you noticed.',
-      'Give each page a type from SCHEMA.md\'s Type registry. If none fits, stop and ask me which type to use; add a new type to the registry only after I agree. The same goes for frontmatter properties: use OKF\'s own and those in SCHEMA.md\'s Property registry, and put facts such as versions, sizes, endpoints and states in the body.',
+      'If no listed page type or property fits, stop and ask me.',
       '',
       `Back every claim with the code: list the files a page relies on in its \`sources\`, ${several ? 'each by its URL in its own repository at the commit given below' : `each by its URL at this commit (resource: ${sourceTemplate(first?.url ?? '', first?.commit ?? '')})`}, and cite each claim with a footnote whose label is the source id. Never copy a source into the wiki: no capture pages, nothing under \`${folder}/sources/\` (lint fails on a Markdown copy). Summarize; do not copy code wholesale.`,
       ...several ? codes.map(code => `- ${repoLabel(code.url)}: resource: ${sourceTemplate(code.url, code.commit)}`) : [],
@@ -1845,7 +1845,7 @@ export function openTeam(options: TeamOptions): Team {
    */
   const importPrompt = (skill: string | undefined, record: MaintainRecord, imported: ImportSummary, code: string | undefined): string => [
     `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki \`${record.wiki}/\` of this team wiki repository was moved in from the local knowledge base "${imported.name}": the plugin copied its ${String(imported.files)} files, ran \`okf.js migrate\`, set \`wiki_name\` in SCHEMA.md, rewrote index.md and logged the import. Lint now reports ${String(imported.errors)} error(s) and ${String(imported.warnings)} warning(s).`,
-    `Bring it in line with the hub's AGENTS.md (writing, review and curation rules), changing only \`${record.wiki}/\`:`,
+    `Bring it in line with its SCHEMA.md, changing only \`${record.wiki}/\`:`,
     `- Run \`node ${options.okfScript} lint --bundle ${record.wiki}\` and fix every error; tell me the warnings you leave.`,
     '- Sources must be URLs the team can open: a page citing a file path on this machine, or a repository only I can reach, needs a shared URL (pinned to a commit for a repository file) or a note in the page that the source is not shared.',
     '- Keep the pages\' content, status and `verified` entries as they are: do not rewrite pages or mark anything reviewed. Update SCHEMA.md\'s Domain for the team, and its Folders if the pages are already grouped by topic.',
@@ -1863,10 +1863,10 @@ export function openTeam(options: TeamOptions): Team {
    * @returns the prompt.
    */
   const wikiSetupPrompt = (skill: string | undefined, record: MaintainRecord, copied: string | undefined, code: string | undefined): string => [
-    `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; the plugin laid it out with \`node ${options.okfScript} init\` (SCHEMA.md, index.md, log.md and the type folders), so do not run init again. Follow the hub's AGENTS.md (writing, review and curation rules) and the bundle's SCHEMA.md (its Team rules), and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
+    `${skill === undefined ? `${skillPreamble(record.wiki)}\n\n` : `/${skill} `}The ${record.wikiName} project wiki is the new OKF v0.3 bundle \`${record.wiki}/\` of this team wiki repository; the plugin laid it out with \`node ${options.okfScript} init\` (SCHEMA.md, index.md and log.md), so do not run init again. Read the whole SCHEMA.md first and follow it, and leave the other project wikis and files outside \`${record.wiki}/\` alone.`,
     copied === undefined
       ? 'Fill in SCHEMA.md for this project: the Domain, and the type registry and tag taxonomy it needs. Leave the Property registry as it is unless I agree to a property. Leave Folders empty while the wiki is small: pages start at the bundle root. Ask me what the project covers if you cannot tell.'
-      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types, properties and tags, rewrite the Domain for this project, and empty its Folders list (this wiki's folders come from its own modules).`,
+      : `Its SCHEMA.md was copied from \`${copied}/\`: keep its types, properties and tags, rewrite the Domain for this project, empty its Folders list (this wiki's folders come from its own modules), and ask me which of its Project rules apply here. If lint says its Team rules are behind, run \`node ${options.okfScript} rules --bundle ${record.wiki}\`.`,
     ...code === undefined
       ? ['When the schema is ready, tell me; I will press Open pull request.']
       : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],

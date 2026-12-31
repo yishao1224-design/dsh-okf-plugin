@@ -683,10 +683,11 @@ export function pointerText(hub: string, wiki: Pick<ProjectWiki, 'name' | 'folde
   return [
     '## Team wiki',
     '',
-    `Knowledge about this project lives in the team wiki hub ${url}, in the OKF bundle \`${wiki.folder}/\` (registered in its AGENTS.md as "${wiki.name}").`,
+    `Knowledge about this project lives in the team wiki hub ${url}, in \`${wiki.folder}/\` ("${wiki.name}" in the hub's registry). Work in a clone of the hub: use one that is already on this machine, brought up to date, or clone it next to this repository.`,
     '',
-    `- Before answering questions about this project's architecture, access or conventions, read \`${wiki.folder}/index.md\` in the hub and the pages it lists.`,
-    '- To add or correct knowledge, run kb-ingest against the hub; it opens a pull request there. Do not copy wiki pages into this repository.',
+    `- **Before answering** questions about this project's architecture, access or conventions, read the hub's \`AGENTS.md\` and \`${wiki.folder}/index.md\`, or search: \`node scripts/okf.js search "<words>" --bundle ${wiki.folder}\`.`,
+    `- **To add or correct knowledge**, read \`${wiki.folder}/SCHEMA.md\` first, then change the pages in the hub and open a pull request there, as its \`AGENTS.md\` says. After code changes, follow the hub's \`skills/wiki-sync-from-code/SKILL.md\`.`,
+    '- Do not copy wiki pages into this repository.',
     '',
   ].join('\n')
 }

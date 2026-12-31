@@ -197,11 +197,11 @@ check(status.wikis[0].maintainId === record.id && status.maintains.length === 1,
 must(await api('/api/okf/session', { method: 'POST', body: { sessionId: 's-m', bundleId: maintained.entry.id } }), 'select')
 await new Promise((done) => { setTimeout(done, 50) })
 let text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: ws } } } })
-check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: "dsh/smoke"') && text.includes('Never set status: stable') && text.includes('okf-generate') && text.includes('Open pull request') && text.includes('call wiki_pr_draft with a pull request title and a summary of what changed in the content'), `maintain context: ${text.slice(0, 1200)}`)
+check(text.includes('team wiki maintenance workspace') && text.includes('generated: { by: "dsh/smoke"') && text.includes('Read SCHEMA.md first') && text.includes('Never mark a page reviewed') && text.includes('okf-generate') && text.includes('Open pull request') && text.includes('call wiki_pr_draft with a pull request title and a summary of what changed in the content'), `maintain context: ${text.slice(0, 1200)}`)
 const wikiPath = maintained.entry.root.slice(ws.length + 1).split(/[\\/]/).join('/')
 check(text.includes(`link a bundle file by its path from the session's workspace, ${wikiPath}/<path> (e.g. [SCHEMA.md](${wikiPath}/SCHEMA.md)), never with a leading /`) && text.includes(`for example ${wikiPath}/concepts/foo.md`), `reply links are workspace-relative: ${text.slice(0, 1600)}`)
 text = contexts[0].text({ agent: { id: 's-m', session: { header: { id: 's-m', cwd: join(work, 'elsewhere') } } } })
-check(text.includes('Do not edit the bundle from this session') && !text.includes('Never set status: stable'), 'outside its workspace the wiki is read-only')
+check(text.includes('Do not edit the bundle from this session') && !text.includes('Read SCHEMA.md first') && !text.includes('Never mark a page reviewed'), 'outside its workspace the wiki is read-only')
 
 // ── Open pull request: a new unreviewed page → eligible ──
 const today = new Date().toISOString().slice(0, 10)

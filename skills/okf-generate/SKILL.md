@@ -18,7 +18,7 @@ An OKF bundle is a directory tree. A concept is a Markdown file whose frontmatte
 
 Two things are particular to the bundles this skill is used on:
 
-- **`SCHEMA.md`** at the bundle root holds the bundle's own rules: its page types, extra properties, folders, tags and team rules. `AGENTS.md` (in a team wiki hub, at the repository root) adds the rules for review, curation and pull requests. In a bundle without a `SCHEMA.md`, reuse the types, properties and folders its pages already have, and ask the user before you add one.
+- **`SCHEMA.md`** at the bundle root holds the bundle's rules. **Read all of it before you write or change a page.** It lists the page types, properties, folders and tags, and its *Team rules* and *Project rules* say how pages are written, cited, reviewed and retired. Where it and this skill differ, follow `SCHEMA.md`. If `okf.js lint` says its Team rules are behind, follow the ones that `okf.js rules --print` shows, and offer the user to update the file with `okf.js rules`. In a bundle without a `SCHEMA.md`, reuse the types, properties and folders its pages already have, and ask the user before you add one.
 - **`okf.js`** is the toolchain. It needs only Node.js. `AGENTS.md` or the session context gives the command that runs it: in a team wiki hub `node scripts/okf.js <command> --bundle <Bundle>`, in a local knowledge base `node .agents/skills/okf-toolchain/okf.js <command>`. This skill writes `okf.js <command>` for short.
 
 ## Rules
@@ -26,7 +26,7 @@ Two things are particular to the bundles this skill is used on:
 1. **Write only what a source supports.** Do not invent files, functions, parameters, URLs, owners, versions, numbers, or review dates. If a fact has no source, omit it or ask the user.
 2. **Record provenance.** List the sources of each concept in `sources`. Attach each specific claim to its source with a footnote whose label is the source `id`.
 3. **Record authorship honestly.** Set `generated.by` to your own actor, `<tool>/<model>`, where `<tool>` is the agent product, such as `claude-code`, `codex`, or `antigravity`.
-4. **Leave reviewing to a person.** Never add a `verified` entry on your own initiative. *Status and review* below says where the rules are.
+4. **Leave reviewing to a person.** Never add a `verified` entry on your own initiative. *Review* in `SCHEMA.md` has the rules.
 5. **Keep what you do not own.** When you update a file, keep its other keys, its `verified` history, and text that a person wrote. Do not rewrite values that you did not change.
 6. **Do not make up types, properties, folders or tags.** Use the ones that `SCHEMA.md` lists, spelled exactly as listed. If none fits, ask the user, and add one to `SCHEMA.md` only after they agree, before any page uses it. `okf.js lint` fails on an unlisted type or property.
 
@@ -101,9 +101,9 @@ Tell the user:
 
 ## Status and review
 
-The fields are in [references/frontmatter.md](references/frontmatter.md). When to set them is not this skill's to say: `AGENTS.md` and the *Team rules* in `SCHEMA.md` have the rules for drafts, reviews, `stale_after`, retiring and renaming pages. Read them before you change a `status` or record a review.
+The fields are in [references/frontmatter.md](references/frontmatter.md). When to set them is in `SCHEMA.md`, under *Team rules*: drafts, reviews, `stale_after`, retiring and renaming pages. Read it before you change a `status` or record a review.
 
-In a bundle that has neither, set `status: draft` on each page that you write or change, and add a `human:<id>` entry to `verified` only when that person confirmed the content, asked you to record it, and gave you their id.
+In a bundle without those rules, set `status: draft` on each page that you write or change, and add a `human:<id>` entry to `verified` only when that person confirmed the content, asked you to record it, and gave you their id.
 
 ## Migrate an older bundle
 

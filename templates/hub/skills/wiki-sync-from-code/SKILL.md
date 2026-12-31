@@ -16,8 +16,8 @@ and 5, and leave the pull request to the person. The writing steps (3 and 4) are
 
 ## 1. Start the round
 
-- Read *Writing rules* and *Pull request rules* in `AGENTS.md`, then `<Bundle>/SCHEMA.md`,
-  `<Bundle>/index.md` and the newest entries of `<Bundle>/log.md`.
+- Read `<Bundle>/SCHEMA.md` first, all of it: its rules decide how pages are written. Then read
+  `<Bundle>/index.md`, the newest entries of `<Bundle>/log.md`, and *Pull request rules* in `AGENTS.md`.
 - Look for an open pull request for this project (`gh pr list`, branches `wiki/<folder>-*`).
   If one already syncs it, ask the person whether to continue there: two syncs at once
   conflict in `log.md`.
@@ -52,7 +52,7 @@ Never edit anything under `.code/`.
 - Skip changes that do not change what the wiki says: tests, formatting, refactors with the
   same behaviour. Leave those pages alone, since any edit makes a reviewed page a draft again.
 - Rewrite what no longer matches, with the `okf-generate` skill
-  (`skills/okf-generate/SKILL.md`) and the hub's *Writing rules*. Each page you change
+  (`skills/okf-generate/SKILL.md`), following `SCHEMA.md`. Each page you change
   becomes an unreviewed draft. Re-point the `sources` you re-read to the new commit, in the
   form `sync-status` prints after `cite a file as:`; do not re-point one you did not re-read.
 - For a new module no page covers, run `okf.js similar "<title>"` first, then add a page.
@@ -68,9 +68,7 @@ Never edit anything under `.code/`.
    flows); the architecture; one page per main module or service; the data model; how to
    build, run, test and deploy it, with the exact commands; pitfalls and open questions.
    With several repositories, also say which does what and how they call each other.
-3. Every type and frontmatter property comes from `SCHEMA.md`'s registries. If none fits, ask
-   the person. Versions, sizes, endpoints and states go in the body, not in the frontmatter.
-4. If that makes more than about 20 pages, propose topic folders in `SCHEMA.md` first.
+3. If that makes more than about 20 pages, propose topic folders in `SCHEMA.md` first.
 
 Say what you could not find out instead of guessing.
 

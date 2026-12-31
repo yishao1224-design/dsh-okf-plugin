@@ -5,12 +5,12 @@ description: Work through the pages of a project wiki that wait for a person - d
 
 # Review a project wiki with a person
 
-You check pages against their sources. **The person decides that a page is right.** The full
-rules are *Review rules* in `AGENTS.md`; read them first.
+You check pages against their sources. **The person decides that a page is right.** The
+rules are *Review* in `<Bundle>/SCHEMA.md`; read that file first.
 
 Run every command from the hub's folder (the one with `AGENTS.md`). `<Bundle>` is the
-project's folder in the registry there. Start a branch for the round as *Pull request rules*
-say, unless the pages are on a branch you are already working on.
+project's folder in the registry there. Start a branch for the round as *Pull request rules* in
+`AGENTS.md` say, unless the pages are on a branch you are already working on.
 
 ## 1. List what waits
 

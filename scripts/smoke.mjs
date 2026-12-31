@@ -289,7 +289,7 @@ check(readFileSync(join(blank, '.agents', 'skills', 'okf-toolchain', 'okf.js'), 
   const linted = spawnSync(process.execPath, [join('.agents', 'skills', 'okf-toolchain', 'okf.js'), 'lint'], { cwd: blank, encoding: 'utf8' })
   check(linted.status === 0 && linted.stdout.includes('lint: 0 error(s)'), `the kit toolchain lints the bundle: ${linted.stdout}${linted.stderr}`)
 }
-check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('never group pages by type'), 'a new knowledge base starts flat, and AGENTS.md says how folders come')
+check(!existsSync(join(blank, 'concepts')) && readFileSync(join(blank, 'AGENTS.md'), 'utf8').includes('SCHEMA.md` first') && readFileSync(join(blank, 'SCHEMA.md'), 'utf8').includes('never by type'), 'a new knowledge base starts flat, AGENTS.md says to read SCHEMA.md first, and that says how folders come')
 check(readFileSync(join(blank, 'index.md'), 'utf8').includes('okf_version: "0.3"') && readFileSync(join(blank, 'index.md'), 'utf8').includes('title: "blank-kb"') && !existsSync(join(blank, 'okf')), 'the new index.md declares OKF 0.3 and the bundle title')
 check(!/^lifecycle:/m.test(readFileSync(join(blank, 'SCHEMA.md'), 'utf8')), 'the new SCHEMA.md has no lifecycle key')
 {
@@ -489,7 +489,7 @@ await new Promise((resolve) => { setTimeout(resolve, 50) })
 const agentAt = (id, cwd) => ({ id, session: { header: { id, cwd } } })
 text = contexts[0].text({ agent: agentAt('s-edit', editWs) })
 check(text.includes(`node "${join(root, 'lib', 'okf.js')}" index --bundle "`) && !text.includes('scripts/okf.js'), `a bundle without scripts/okf.js gets the plugin's toolchain command ${text}`)
-check(text.includes('You may edit this bundle') && text.includes('log.md') && text.includes('needs-review') && text.includes('never add a lifecycle key') && text.includes('being edited') && !text.includes('overwritten by the next update') && !text.includes('Do not edit'), `editable context ${text.slice(0, 900)}`)
+check(text.includes('You may edit this bundle') && text.includes('log.md') && text.includes('Read SCHEMA.md first') && text.includes('never mark a page reviewed') && text.includes('being edited') && !text.includes('overwritten by the next update') && !text.includes('Do not edit'), `editable context ${text.slice(0, 900)}`)
 text = contexts[0].text({ agent: agentAt('s-edit', join(work, 'elsewhere')) })
 check(text.includes('Do not edit the bundle from this session') && text.includes(editWs) && !text.includes('You may edit'), 'an editable bundle is read-only outside its own workspace')
 text = contexts[0].text({ agent: agentAt('s-ro', editWs) })
