@@ -6,8 +6,8 @@
  * (`skills/okf-generate/scripts/validate.py`, see {@link runOfficialValidator}).
  * This module keeps what is particular to a team wiki bundle:
  *
- * - `lint`: the bundle's own conventions (SCHEMA.md's type registry and tag
- *   taxonomy, deprecated pages say why, `sources/` files are cited and small,
+ * - `lint`: the bundle's own conventions (SCHEMA.md's type and property
+ *   registries and tag taxonomy, deprecated pages say why, `sources/` files are cited and small,
  *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans)
  *   plus the few spec rules a bundle must never break, so it still guards a
  *   machine without Python;
@@ -33,7 +33,7 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
-import { dropKeys, joinPage, keyLines, setKeys, sourceEntries, splitPage } from '../host/review.ts'
+import { dropKeys, joinPage, keyLines, RETIRED_KEYS, setKeys, sourceEntries, splitPage } from '../host/review.ts'
 import { freshness } from './time.ts'
 
 /** The OKF version the toolchain writes and checks. */
@@ -43,7 +43,7 @@ export const OKF_VERSION = '0.3'
  * module, and to the hub's rules (templates/hub/AGENTS.md), checker and workflows, which travel with it: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.31.2'
+export const TOOLCHAIN_VERSION = '2026.12.31.3'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -54,6 +54,19 @@ export const RESERVED = new Set(['index.md', 'log.md'])
 export const ROOT_TOOL_DIRS = new Set(['scripts', 'skills', 'node_modules', 'dist', '__pycache__'])
 /** Project files beside the pages of a bundle that is its project's root. */
 export const ROOT_PROJECT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE.md'])
+/** The top-level properties OKF v0.3 defines (`KNOWN_KEYS` in the official validate.py): always allowed. */
+export const OKF_PROPERTIES = new Set([
+  'type', 'title', 'description', 'resource', 'tags', 'sources', 'usage_window', 'generated', 'verified', 'status', 'superseded_by',
+  'stale_after', 'runtime', 'parameters', 'computation', 'executor', 'attester', 'timestamp',
+])
+/**
+ * Properties lint does not call unregistered: the toolchain's own `supersedes`,
+ * and the retired ones old pages keep until their next edit (`lifecycle` and
+ * `review_after` have their own warnings).
+ */
+const TOOLCHAIN_PROPERTIES = new Set<string>(['supersedes', 'review_after', ...RETIRED_KEYS])
+/** Properties of SCHEMA.md itself: the project wiki's display name. */
+const SCHEMA_PROPERTIES = new Set(['wiki_name'])
 /** The retired `lifecycle` key and the status each value maps to. */
 const LEGACY_LIFECYCLE_STATUS: Readonly<Record<string, string>> = { draft: 'draft', active: 'stable', needs_review: 'stable', deprecated: 'deprecated', archived: 'deprecated' }
 /** A source file past this size is heavy for git; past the second, a git host refuses it. */
@@ -78,6 +91,7 @@ const WIKILINK_RE = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g
 const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\](?!:)/g
 const TAG_DEF_RE = /^\s*[-*]\s+`([A-Za-z0-9_-]+)`/gm
 const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|/gm
+const PROPERTY_ROW_RE = /^\|\s*`([^`\n]+)`\s*\|([^|\n]*)\|/gm
 const FOLDER_DEF_RE = /^\s*[-*]\s+`([^`\n]+)`(.*)$/gm
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
 
@@ -290,6 +304,59 @@ function taxonomy(root: string): Set<string> | undefined {
 }
 
 /**
+ * A section of SCHEMA.md: from its heading to the next one of the same or a
+ * higher level, so the tables of a following section are never read as its own.
+ * HTML comments (examples) are left out.
+ * @param root - the bundle root.
+ * @param heading - the heading's text.
+ * @returns the section's text, or undefined when SCHEMA.md or the section is absent.
+ */
+function schemaSection(root: string, heading: string): string | undefined {
+  const schema = read(join(root, 'SCHEMA.md'))?.replace(/<!--[\s\S]*?-->/g, '')
+  const start = schema === undefined ? null : new RegExp(`^(#+)[ \\t]*${heading}[ \\t]*\\r?$`, 'm').exec(schema)
+  if (schema === undefined || start === null) return undefined
+  const rest = schema.slice(start.index + start[0].length)
+  const end = new RegExp(`^#{1,${String(start[1]?.length ?? 1)}}[ \\t]`, 'm').exec(rest)
+  return end === null ? rest : rest.slice(0, end.index)
+}
+
+/**
+ * SCHEMA.md's property registry: the frontmatter properties pages may carry
+ * besides OKF's own ({@link OKF_PROPERTIES}), from the `# Property registry`
+ * table (`| property | types | meaning |`). A section without rows still
+ * counts: it allows nothing extra.
+ * @param root - the bundle root.
+ * @returns property → the page types it is for (undefined: any), or undefined when there is no such section.
+ */
+function propertyRegistry(root: string): Map<string, Set<string> | undefined> | undefined {
+  const section = schemaSection(root, 'Property registry')
+  if (section === undefined) return undefined
+  const properties = new Map<string, Set<string> | undefined>()
+  for (const match of section.matchAll(PROPERTY_ROW_RE)) {
+    const types = (match[2] ?? '').split(/,|<br\s*\/?>/i).map(type => type.replace(/`/g, '').trim()).filter(type => type !== '')
+    const any = types.length === 0 || types.some(type => /^(any|all|\*|-|—)$/i.test(type))
+    properties.set((match[1] ?? '').trim(), any ? undefined : new Set(types))
+  }
+  return properties
+}
+
+/**
+ * The top-level property names of a page's frontmatter, whatever their value
+ * (the page reader leaves nested ones out) and however they are written
+ * (quoted, with spaces, not in Latin script).
+ * @param source - the page.
+ * @returns the names, each once.
+ */
+function propertyNames(source: string): string[] {
+  const names = new Set<string>()
+  for (const line of splitPage(source)?.block ?? []) {
+    const match = /^(?:"([^"]+)"|'([^']+)'|([^\s#"'\-[\]{}][^:]*?))\s*:(?:\s|$)/.exec(line)
+    if (match !== null) names.add(match[1] ?? match[2] ?? match[3] ?? '')
+  }
+  return [...names]
+}
+
+/**
  * SCHEMA.md's type registry: the page types it declares (the first column of
  * the `# Type registry` table). Older schemas carried a folder column too; it
  * is ignored, since a page's type is its `type` field, not its folder.
@@ -297,8 +364,7 @@ function taxonomy(root: string): Set<string> | undefined {
  * @returns the types, or undefined when SCHEMA.md or the section is absent.
  */
 function typeRegistry(root: string): Set<string> | undefined {
-  const schema = read(join(root, 'SCHEMA.md'))
-  const section = schema === undefined ? undefined : /^#+\s*Type registry\s*$([\s\S]*?)(?=^#\s|$(?![\s\S]))/m.exec(schema)?.[1]
+  const section = schemaSection(root, 'Type registry')
   if (section === undefined) return undefined
   const types = new Set([...section.matchAll(TYPE_ROW_RE)].map(match => (match[1] ?? '').trim()))
   return types.size === 0 ? undefined : types
@@ -520,7 +586,23 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   const now = options.now ?? Date.now()
   const tagsKnown = taxonomy(root)
   const typesKnown = typeRegistry(root)
+  const propertiesKnown = propertyRegistry(root)
   const foldersKnown = folderRegistry(root)
+  /** Report the properties of a page that neither OKF nor SCHEMA.md's Property registry defines. */
+  const checkProperties = (page: Page, type: string, own: ReadonlySet<string> = new Set()): void => {
+    const extra = propertyNames(page.source).filter(name => !OKF_PROPERTIES.has(name) && !TOOLCHAIN_PROPERTIES.has(name) && !own.has(name))
+    const quoted = (names: readonly string[]): string => names.map(name => `'${name}'`).join(', ')
+    const fix = 'put the facts in the body (a table, with citations), or have a person agree to the property and add it to the registry first'
+    const unlisted = extra.filter(name => propertiesKnown?.has(name) !== true)
+    if (unlisted.length > 0) {
+      if (propertiesKnown === undefined) warnings.push(`${page.rel}: not OKF properties: ${quoted(unlisted)} (SCHEMA.md has no Property registry yet, so this is only a warning); ${fix}`)
+      else errors.push(`${page.rel}: properties not in SCHEMA.md's property registry: ${quoted(unlisted)}; ${fix}`)
+    }
+    for (const name of extra) {
+      const types = propertiesKnown?.get(name)
+      if (types !== undefined && !types.has(type)) errors.push(`${page.rel}: property '${name}' is registered for ${[...types].join(', ')} pages, not '${type}'; ${fix}`)
+    }
+  }
   let rootPages = 0
   const files = conceptFiles(root)
   const pages = files.map(path => load(root, path))
@@ -603,11 +685,16 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
       if (implied !== undefined && status !== '' && implied !== status) errors.push(`${r}: legacy lifecycle '${life}' implies status '${implied}', found '${status}'`)
       warnings.push(`${r}: legacy 'lifecycle' key; run 'okf.js migrate' to fold it into status (+ tag ${REVIEW_TAG})`)
     }
-    if (relative(root, page.path) === 'SCHEMA.md') continue
+    if (relative(root, page.path) === 'SCHEMA.md') {
+      checkProperties(page, type, SCHEMA_PROPERTIES)
+      continue
+    }
     if (isSource || type.toLowerCase() === 'source') {
       errors.push(`${r}: a source capture page; no capture is kept in git: cite the source by URL in the citing page's sources[].resource (pinned to a commit for a repository file). 'okf.js migrate' replaces captures that carry a source_url with it`)
       continue
     }
+    // Archived pages are history, never edited, so their properties stay as they are.
+    if (!archived) checkProperties(page, type)
     // Saved answers live in queries/, and only they do (archived ones excepted).
     if (!archived) {
       const isQuery = type.toLowerCase() === 'query'
@@ -1129,7 +1216,7 @@ status: stable
 
 Pages follow [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
 as the official \`okf-generate\` skill writes them. This file adds what is
-particular to this bundle: its domain, page types, folders, tags and team rules.
+particular to this bundle: its domain, page types, properties, folders, tags and team rules.
 
 # Domain
 
@@ -1151,6 +1238,27 @@ encode it. The example types in \`okf-generate\` do not apply to this bundle.
 Never make up a type. When none fits, ask the owner: a new type is added to
 this table only after they agree, before any page uses it;
 \`okf.js lint\` fails on a page whose type is not listed.
+
+# Property registry
+
+The frontmatter properties a page may carry besides the ones OKF v0.3 defines
+(\`type\`, \`title\`, \`description\`, \`resource\`, \`tags\`, \`status\`, \`sources\`,
+\`generated\`, \`verified\`, \`stale_after\`, \`superseded_by\` …), which need no row.
+
+| property | types | meaning |
+|----------|-------|---------|
+
+*(none yet: pages use OKF's own properties only)*
+
+<!-- one row per property; types is \`any\` or the page types it is for, e.g.
+| \`owner_team\` | \`Entity\` | The team that runs the system |
+-->
+
+Never make up a property. Facts about the subject (versions, sizes, endpoints,
+states) go in the body, in a table when there are several, where each can be
+cited. When a property is really needed, ask the owner: it is added to this
+table, with its meaning and page types, only after they agree, before any page
+uses it; \`okf.js lint\` fails on a property that is not listed.
 
 # Folders
 
@@ -1354,10 +1462,8 @@ export function runOfficialValidator(root: string, validator: string, python: st
   const errors: string[] = []
   const warnings: string[] = []
   const infos: string[] = []
-  // Extension keys without the x- prefix (I203) are this bundle's convention: one line, not one per page.
-  const unprefixed = (report.findings ?? []).filter(finding => finding.code === 'I203')
-  if (unprefixed.length > 0) infos.push(`I203 ${String(unprefixed.length)} page(s) use extension keys without the x- prefix (allowed; for example ${unprefixed[0]?.message.replace(/^extension keys without the x- prefix: /, '').replace(/ \(section.*$/, '') ?? ''})`)
   for (const finding of report.findings ?? []) {
+    // Extension keys (I203) are lint's to judge, against SCHEMA.md's property registry.
     if (finding.code === 'I203') continue
     const where = `/${finding.path.replace(/^\/+/, '')}${finding.line === null ? '' : `:${String(finding.line)}`}`
     const line = `${where}: ${finding.code} ${finding.message}`

@@ -155,6 +155,40 @@ try {
   rmSync(join(kb, 'invented.md'))
   rmSync(join(kb, 'model.md'))
 
+  // Properties come from SCHEMA.md's registry too: OKF's own and the toolchain's need no row.
+  const schemaFile = join(kb, 'SCHEMA.md')
+  const seeded = readFileSync(schemaFile, 'utf8')
+  const model = (type, ...extra) => writeFileSync(join(kb, 'model.md'), ['---', `type: ${type}`, 'title: Model', 'description: A served model.', 'status: draft', ...extra, '---', '', '# Model', '', 'See [widget](widget.md).', ''].join('\n'))
+  model('Entity', 'created: 2026-11-03', 'updated: 2026-12-15', 'generated: { by: "dsh/agent", at: "2026-12-15T08:45:00Z" }', 'tags: [unverified]', 'resource: https://example.com/m', 'supersedes: widget.md', 'sources:', '  - id: s', '    resource: https://example.com/a', '    last_modified: "2026-12-01"')
+  result = run(['lint'], kb)
+  check(result.status === 0 && !/propert/.test(result.out), `standard, plugin and retired properties are not reported: ${result.out}`)
+  model('Entity', 'gpus: 1', 'deploy:', '  state: running', '"max context": 262144', '部署状态: running', 'x-owner: me')
+  result = run(['lint'], kb)
+  check(result.status === 1 && /ERROR: \/model\.md: properties not in SCHEMA\.md's property registry: 'gpus', 'deploy', 'max context', '部署状态', 'x-owner';/.test(result.out), `made-up properties are errors, nested, quoted and x- ones too: ${result.out}`)
+  mkdirSync(join(kb, 'archive'))
+  writeFileSync(join(kb, 'archive', 'past.md'), '---\ntype: Entity\ntitle: Past\ndescription: Gone.\nstatus: deprecated\ngpus: 1\n---\n\n# Past\n')
+  writeFileSync(schemaFile, seeded.replace('# Property registry', '# Other notes'))
+  result = run(['lint'], kb)
+  check(result.status === 0 && /WARN: \/model\.md: not OKF properties: 'gpus'/.test(result.out) && !/past\.md: .*propert/.test(result.out), `without a registry they are warnings; archived pages are left alone: ${result.out}`)
+  rmSync(join(kb, 'archive'), { recursive: true })
+  model('Entity', 'gpus: 1')
+  const row = types => writeFileSync(schemaFile, seeded.replace('|----------|-------|---------|\n', `|----------|-------|---------|\n| \`gpus\` | ${types} | GPUs it runs on |\n`).replace('status: stable\n', 'status: stable\nwiki_name: Demo\n'))
+  for (const types of ['any', '`Entity`', '`Concept`, `Entity`']) {
+    row(types)
+    result = run(['lint'], kb)
+    check(result.status === 0 && !/propert/.test(result.out), `a registered property passes (${types}): ${result.out}`)
+  }
+  row('`Concept`')
+  result = run(['lint'], kb)
+  check(result.status === 1 && /ERROR: \/model\.md: property 'gpus' is registered for Concept pages, not 'Entity'/.test(result.out), `a property on another page type is an error: ${result.out}`)
+  // Second-level headings: a property row is not read as a page type.
+  writeFileSync(schemaFile, readFileSync(schemaFile, 'utf8').replace(/^# /gm, '## '))
+  model('gpus')
+  result = run(['lint'], kb)
+  check(result.status === 1 && /type 'gpus' is not in SCHEMA\.md's type registry/.test(result.out), `the registries are read apart: ${result.out}`)
+  writeFileSync(schemaFile, seeded)
+  rmSync(join(kb, 'model.md'))
+
   // Topic folders: only the ones SCHEMA.md lists; move repoints every link; each folder gets an index.md.
   mkdirSync(join(kb, 'stray'))
   writeFileSync(join(kb, 'stray', 'lost.md'), '---\ntype: Concept\ntitle: Lost\ndescription: In an unlisted folder.\nstatus: draft\n---\n\n# Lost\n\nSee [widget](../widget.md).\n')
