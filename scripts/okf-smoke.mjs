@@ -255,6 +255,17 @@ try {
   const lines = args => run(args, find).out.split('\n').filter(line => line !== '')
   check(lines(['search', 'workbench'])[0].startsWith('/wiki-workbench.md — WikiWorkbench (Concept, draft, unreviewed)'), `a part of a code name finds the page: ${lines(['search', 'workbench'])}`)
   check(lines(['search', 'wikiworkbench'])[0].startsWith('/wiki-workbench.md'), 'the whole code name still finds the page')
+  // Singular and plural find each other; words that only look plural are left alone.
+  const pairs = [['voucher', 'vouchers'], ['policy', 'policies'], ['class', 'classes'], ['box', 'boxes'], ['branch', 'branches'], ['cache', 'caches'], ['database', 'databases'], ['alias', 'aliases'], ['status', 'statuses'], ['api', 'APIs'], ['id', 'IDs'], ['menu', 'menus'], ['key', 'keys'], ['size', 'sizes'], ['RefundJob', 'RefundJobs']]
+  const words = join(work, 'plurals')
+  mkdirSync(words)
+  run(['init', '--name', 'Plurals'], words)
+  const word = (path, body) => writeFileSync(join(words, path), `---\ntype: Concept\ntitle: ${path}\n---\n\n${body}\n`)
+  word('one.md', pairs.map(pair => pair[0]).join(' '))
+  word('two.md', pairs.map(pair => pair[1]).join(' '))
+  word('three.md', 'https aws')
+  for (const query of pairs.flat()) check(run(['search', query], words).out.includes('2 of 2 matching'), `singular and plural of ${query}: ${run(['search', query], words).out}`)
+  check(run(['search', 'http'], words).out.includes('0 of 0') && run(['search', 'aws'], words).out.includes('1 of 1'), 'https and aws are no plurals')
   check(lines(['search', '退款'])[0].startsWith('/refund-flow-zh.md'), 'Chinese search')
   const chargeback = lines(['search', 'chargeback']).filter(line => line.startsWith('/'))
   check(chargeback.length === 2 && chargeback[0].startsWith('/refunds.md'), `a heading outranks body text: ${chargeback}`)

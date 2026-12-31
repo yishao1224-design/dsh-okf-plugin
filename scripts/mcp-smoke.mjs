@@ -149,6 +149,7 @@ const withOld = (await tool('search', { query: 'ranking', project: 'Search', inc
 check(withOld.some(hit => hit.path === '/old.md' && hit.trust.flags.includes('deprecated')), 'include_deprecated returns deprecated pages, flagged')
 const part = (await tool('search', { query: 'rewriter' })).structuredContent.results
 check(part.length === 1 && part[0].path === '/draft.md' && part[0].snippet.includes('QueryRewriter'), `a part of a code name finds the page: ${JSON.stringify(part)}`)
+check((await tool('search', { query: 'synonym' })).structuredContent.results[0]?.path === '/draft.md', 'a singular finds the plural')
 const renamed = (await tool('search', { query: 'scorer' })).structuredContent.results
 check(renamed.length === 1 && renamed[0].path === '/ranking.md' && renamed[0].replaces?.[0] === '/scorer.md', `a deprecated page brings up its replacement: ${JSON.stringify(renamed)}`)
 check((await tool('search', { query: 'scorer', project: 'Payments' })).structuredContent.results.length === 0, 'filters apply to the replacement')

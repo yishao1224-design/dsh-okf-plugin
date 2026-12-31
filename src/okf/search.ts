@@ -4,7 +4,8 @@
  * `okf.js similar`.
  *
  * Tokens are lower-cased runs of letters and digits. A code name also yields
- * its parts (`WikiWorkbench` → `wikiworkbench`, `wiki`, `workbench`). A run of
+ * its parts (`WikiWorkbench` → `wikiworkbench`, `wiki`, `workbench`), and
+ * an English plural counts as its singular (`refunds` → `refund`). A run of
  * CJK characters becomes its character bigrams (a lone character stays
  * itself), so Chinese and Japanese text matches without a dictionary. Fields
  * are weighted by repeating their tokens: title ×3, description,
@@ -25,6 +26,30 @@ const WORD = /[\p{L}\p{N}]+/gu
 /** Where a code name splits: `wiki|Workbench`, `v2|Api`, `HTTP|Server` (but not the plural `APIs`). */
 const CASE_BOUNDARY = /(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/u
 
+/** Words that end like a plural and are none. */
+const NOT_PLURAL = new Set(['always', 'does', 'https', 'perhaps'])
+/** Three-letter plurals; other short words in -s are mostly names (`aws`, `dns`, `ios`). */
+const SHORT_PLURAL = new Set(['dbs', 'ids', 'kbs', 'prs', 'uis', 'vms'])
+
+/**
+ * Fold a regular English plural to its singular. It runs on pages and queries
+ * alike, so a word it cuts oddly still matches itself; irregular plurals
+ * (`indices`) stay as they are.
+ * @param word - a lower-cased token.
+ * @returns the singular, or the word unchanged.
+ */
+function singular(word: string): string {
+  if (!/^[a-z]{3,}s$/.test(word)) return SHORT_PLURAL.has(word) ? word.slice(0, -1) : word
+  if (NOT_PLURAL.has(word)) return word
+  // policies → policy
+  if (/[a-z]{2}[^aeiou]ies$/.test(word)) return `${word.slice(0, -3)}y`
+  // classes, boxes, pushes, batches, aliases, statuses; but caches → cache
+  if (/(?:ss|x|sh|[^a]ch|ias|[bt]us)es$/.test(word)) return word.slice(0, -2)
+  // class, alias, analysis, status; but apis → api, menus → menu
+  if (/(?:s|ia|[^pu]i|[^np]u)s$/.test(word)) return word
+  return word.slice(0, -1)
+}
+
 /**
  * Split text into search tokens.
  * @param text - any text.
@@ -36,7 +61,7 @@ export function tokenize(text: string, whole = true): string[] {
   const latin = (word: string): void => {
     const parts = word.split(CASE_BOUNDARY)
     if (whole && parts.length > 1) parts.unshift(word)
-    for (const part of parts) if (part.length > 1 || /\d/.test(part)) out.push(part.toLowerCase())
+    for (const part of parts) if (part.length > 1 || /\d/.test(part)) out.push(singular(part.toLowerCase()))
   }
   for (const match of text.matchAll(WORD)) {
     const word = match[0]
@@ -352,14 +377,14 @@ function nameKey(name: string): string {
 }
 
 /**
- * The words of a name that carry its meaning: code names split, filler dropped, English plurals folded.
+ * The words of a name that carry its meaning: code names split, filler dropped.
  * @param name - a title, file stem or heading.
  * @returns the words.
  */
 function nameWords(name: string): Set<string> {
   const words = tokenize(name.normalize('NFKC'), false)
   const telling = words.filter(word => !FILLER.has(word))
-  return new Set((telling.length > 0 ? telling : words).map(word => /[^s]s$/.test(word) && word.length > 3 ? word.slice(0, -1) : word))
+  return new Set(telling.length > 0 ? telling : words)
 }
 
 /**
