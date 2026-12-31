@@ -12,7 +12,7 @@
  * - A system-prompt context that tells the model which bundle its session uses,
  *   where its folder is, and what its catalog holds. The model reads the pages
  *   with the Harness's own file tools.
- * - The official OKF skills okf-generate and okf-consume (`skills/`, vendored
+ * - The OKF skills okf-generate and okf-consume (`skills/`, vendored
  *   unchanged by `scripts/sync-skills.mjs`, see `host/skills.ts`) as a DSH
  *   skill provider, reached through `ctx.inject(['skills'])`, so
  *   `/okf-generate` and `/okf-consume` work without copying them anywhere.
@@ -74,13 +74,13 @@ export interface Config {
    * The skill that sets up a new knowledge base in an empty local folder,
    * when DSH has it in `<DSH home>/skills`, `~/.agents/skills` or `skillDirs`:
    * the new session's composer is then prefilled with `/<setupSkill>`.
-   * Default `okf-generate` (the official OKF skill this plugin ships); `''` never prefills one.
+   * Default `okf-generate` (the OKF skill this plugin ships); `''` never prefills one.
    */
   readonly setupSkill?: string
   /** More folders to look for `setupSkill` in (DSH's `customSkillDirs`), searched before the user folders. */
   readonly skillDirs?: readonly string[]
   /**
-   * Offer the official OKF skills this plugin ships (okf-generate,
+   * Offer the OKF skills this plugin ships (okf-generate,
    * okf-consume) to DSH, at the bundled rank so a same-named skill in a skill
    * folder wins. Default true.
    */
@@ -99,8 +99,6 @@ export interface TeamConfigRow {
   readonly ref?: string
   /** Where to look for project wikis when the hub has no AGENTS.md registry. Default: the repository root. */
   readonly root?: string
-  /** The Python executable that runs the official OKF validator. Default `python` on Windows, else `python3`. */
-  readonly python?: string
   /** Where the hub keeps the toolchain command, relative to the repository. Default `scripts/okf.js`. */
   readonly okfScript?: string
   /** GitHub host name; set it for GitHub Enterprise Server, e.g. `github.acme.com`. Default `github.com`. */
@@ -526,7 +524,7 @@ function count(value: unknown, fallback: number, name: string): number {
 
 /**
  * Skills as hub files: `skills/<path>` → the file the plugin ships.
- * @param root - a folder of skills: the official ones, or the hub template's own.
+ * @param root - a folder of skills: the OKF ones, or the hub template's own.
  * @returns repository path → source file.
  */
 function skillFiles(root: string): Record<string, string> {
@@ -556,7 +554,7 @@ function skillFiles(root: string): Record<string, string> {
  */
 export function apply(ctx: HostContext, config: Config | null | undefined = {}): void {
   const settings = config ?? {}
-  // The official OKF skills beside the built module, once DSH's skill registry has taken them.
+  // The OKF skills beside the built module, once DSH's skill registry has taken them.
   const skillsRoot = fileURLToPath(new URL('../skills/', import.meta.url))
   let skillsServed = false
   // DSH's filesystem skill provider order after the project roots (a new folder has none).
@@ -597,15 +595,14 @@ export function apply(ctx: HostContext, config: Config | null | undefined = {}):
     dir: join(library.dir, 'team'),
     library,
     git: settings.gitPath ?? 'git',
-    python: teamRow.python ?? (process.platform === 'win32' ? 'python' : 'python3'),
     okfScript,
-    okfValidator: join(skillsRoot, 'okf-generate', 'scripts', 'validate.py'),
     // lib/index.js runs from the installed package: the template, the toolchain, the skills and the checker ship beside it.
     hubTemplate: {
       dir: fileURLToPath(new URL('../templates/hub/', import.meta.url)),
       files: {
         [okfScript]: fileURLToPath(new URL('./okf.js', import.meta.url)),
-        ...skillFiles(skillsRoot),
+        // okf-consume stays with DSH and local knowledge bases: the hub's AGENTS.md says how to answer.
+        ...Object.fromEntries(Object.entries(skillFiles(skillsRoot)).filter(([path]) => !path.startsWith('skills/okf-consume/'))),
         // The hub's own workflow skills (wiki-*): part of the template, and kept up to date like the rest.
         ...skillFiles(fileURLToPath(new URL('../templates/hub/skills/', import.meta.url))),
         '.github/wiki/check-pr.js': fileURLToPath(new URL('./check-pr.js', import.meta.url)),

@@ -6,10 +6,8 @@
  *     node scripts/okf.js <command> [--bundle DIR] …
  *
  *     init [--name NAME] [--description TEXT]   lay out a new bundle
- *     lint [--official] [--python PY] [--validator FILE]
- *                                              the bundle's conventions; with
- *                                              --official also the official
- *                                              OKF validator (validate.py)
+ *     lint                                     check the bundle against the OKF spec
+ *                                              and its own conventions
  *     search "QUERY" [--type T] [--limit N] [--deprecated]
  *                                              find pages by keyword, best first;
  *                                              a retired page brings up the one that
@@ -48,11 +46,10 @@
  * sync-status cannot read a repository, 2 on a usage problem.
  */
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { HubError, markPages, newProject, reviewQueue, syncRecord, syncStatus } from './hub.ts'
 import { searchBundle, similarPages } from './search.ts'
-import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, runOfficialValidator, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
+import { appendLog, detectBundle, drift, expandLinks, fileSha256, formatLint, gitBlob, initBundle, lint, migrateBundle, movePage, OKF_VERSION, TOOLCHAIN_VERSION, writeIndex } from './toolchain.ts'
 
 const [command, ...rest] = process.argv.slice(2)
 const flags = new Map<string, string | true>()
@@ -130,21 +127,9 @@ switch (command) {
     break
   }
   case 'lint': {
+    // `--official`, `--python` and `--validator` once ran validate.py beside lint. Its checks are
+    // part of lint now; the flags still parse, for workflows copied into a hub before that.
     const report = lint(root)
-    const official = flags.has('official')
-    if (official) {
-      const here = dirname(fileURLToPath(import.meta.url))
-      const validator = flag('validator') ?? [join(process.cwd(), 'skills', 'okf-generate', 'scripts', 'validate.py'), join(process.cwd(), '.agents', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'skills', 'okf-generate', 'scripts', 'validate.py'), join(here, '..', 'okf-generate', 'scripts', 'validate.py')].find(path => existsSync(path))
-      const python = flag('python') ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
-      const result = validator === undefined ? { ran: false, errors: [], warnings: [], infos: [], skipped: 'no skills/okf-generate/scripts/validate.py found' } : runOfficialValidator(root, validator, python)
-      if (result.ran) {
-        report.errors.push(...result.errors.map(line => `official ${line}`))
-        report.warnings.push(...result.warnings.map(line => `official ${line}`))
-        report.infos.push(...result.infos.map(line => `official ${line}`))
-      } else {
-        report.warnings.push(`official validator skipped: ${result.skipped ?? 'it could not run'} (it needs Python 3.9+ and PyYAML)`)
-      }
-    }
     console.log(formatLint(report))
     process.exit(report.errors.length > 0 ? 1 : 0)
     break

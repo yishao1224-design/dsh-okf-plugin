@@ -23,22 +23,41 @@ Your agent may not load `skills/` on its own, so open the file.
    `node scripts/okf.js similar "<planned title>" --bundle <Bundle>` and read the pages it
    marks `SAME NAME` or `SIMILAR`. Write a new page only when none of them covers it.
 2. **Find** pages by keyword with `node scripts/okf.js search "<words>" --bundle <Bundle>`.
-   **Answer** from a bundle with the official `okf-consume` skill (`skills/okf-consume/`):
-   it reports each page's trust tier, status and freshness.
-   It writes nothing; to keep an answer the user asks to save, follow *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
-3. **Write** with the official `okf-generate` skill (`skills/okf-generate/`), and follow
-   `<Bundle>/SCHEMA.md` (page types, properties, tags, review cycle and Team rules) on top of it.
+   **Answer** from what they say, following *Answering rules* below.
+3. **Write** with the `okf-generate` skill (`skills/okf-generate/`) and
+   `<Bundle>/SCHEMA.md` (page types, properties, tags, review cycle and Team rules).
    A new project starts with `node scripts/okf.js new-project`, which lays out its bundle
    and registers it (see `skills/wiki-new-project/`); then fill it in with okf-generate.
-4. Run `node scripts/okf.js links`, `index` and `lint --official` (all with `--bundle <Bundle>`)
-   before proposing a change, and add a `log` entry per change.
-   `--official` adds the official validator, which needs Python 3.9+ and PyYAML.
+4. Run `node scripts/okf.js links`, `index` and `lint` (all with `--bundle <Bundle>`)
+   before proposing a change, and add a `log` entry per change. `lint` checks the pages
+   against the OKF spec and the bundle's `SCHEMA.md`; it needs only Node.js.
 5. Propose changes as a pull request that touches one project only, following
    *Pull request rules* below. Never push to the base branch.
 6. `published/Projects/` is generated (the Publish button in DSH's Team Wiki page)
    and synced to the Azure DevOps wiki after merge. Do not edit it by hand.
 7. `scripts/okf.js`, `skills/`, `.github/wiki/` and this section of AGENTS.md (everything
    above the project registry) are kept up to date by the plugin. Do not edit them.
+
+## Answering rules
+
+- **Answer from the pages.** When the wiki does not cover the question, or part of it, say
+  so. Mark anything you add from general knowledge as such.
+- **Read more than the first hit.** Search for other pages on the same subject before you
+  answer, and follow the links that bear on the question.
+- **Say how far to trust each page you use**, and name or link it:
+  - *reviewed* or *unreviewed* (see *Review rules*); say so when it was reviewed only
+    before its last change;
+  - a `draft`, a page tagged `needs-review` or `contested`, or one whose `stale_after` has
+    passed (or cannot be parsed): it needs checking, which does not make it wrong;
+  - a `deprecated` page is not current: follow its `superseded_by`, or look in its body for
+    what replaced it, and say that you did.
+- **When pages disagree**, tell the person, and say which one you followed. Prefer a page
+  that is not deprecated, then a reviewed one, then one that is not past its
+  `stale_after`, then the later `generated.at`.
+- **Give the sources** behind the claims you repeat: the title and URL in the page's
+  `sources` for each footnote.
+- **Answering changes nothing.** To keep an answer the person asks to save, follow
+  *Saved answers* in `<Bundle>/SCHEMA.md` (a draft `type: Query` page in `queries/`).
 
 ## Writing rules
 
@@ -48,15 +67,13 @@ Your agent may not load `skills/` on its own, so open the file.
   them from a page you change (leave pages you do not change alone).
   Keep existing `verified` entries: they are history.
 - **Types come from the registry.** Every page's `type` is one listed in the bundle's
-  `SCHEMA.md` *Type registry*, spelled exactly as listed; the example types in
-  `okf-generate` do not apply here. Never make up a type: when none fits, ask the
-  person, and add a new type to the registry only after they agree, before any page
-  uses it. `okf.js lint` fails on an unlisted type.
+  `SCHEMA.md` *Type registry*, spelled exactly as listed. Never make up
+  a type: when none fits, ask the person, and add a new type to the registry only after
+  they agree, before any page uses it. `okf.js lint` fails on an unlisted type.
 - **Properties come from the registry too.** Besides the frontmatter properties OKF v0.3
   defines, a page carries only those in the bundle's `SCHEMA.md` *Property registry*, on
-  the page types it names; `okf-generate`'s freedom to add extension keys does not apply
-  here. Never make up a property. Facts about the subject (versions, sizes, endpoints,
-  states) go in the body, in a table when there are several, each cited. When a property
+  the page types it names. Never make up a property. Facts about the subject (versions,
+  sizes, endpoints, states) go in the body, in a table when there are several, each cited. When a property
   is really needed, ask the person, and add it to the registry only after they agree,
   before any page uses it. `okf.js lint` fails on an unlisted property.
   - A bundle whose `SCHEMA.md` has no *Property registry* yet follows the same rule; lint

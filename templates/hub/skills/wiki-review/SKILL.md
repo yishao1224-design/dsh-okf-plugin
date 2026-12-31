@@ -75,7 +75,7 @@ Pages the person did not confirm stay as they are. Say which ones are left.
 ```
 node scripts/okf.js log "**Review**: <id> reviewed <pages, with links>" --bundle <Bundle>
 node scripts/okf.js index --bundle <Bundle>
-node scripts/okf.js lint --official --bundle <Bundle>
+node scripts/okf.js lint --bundle <Bundle>
 ```
 
 Then open the pull request as *Pull request rules* say. It records a human review, so it

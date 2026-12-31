@@ -1,6 +1,8 @@
 # OKF v0.3 frontmatter fields
 
-This file lists every frontmatter field that OKF v0.3 defines. Section numbers refer to [`SPEC.md`](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md). A producer can add other keys at any level. Name them `x-<producer>-<name>`, because future versions will not define keys that start with `x-`. A consumer keeps unknown keys and does not reject them (section 4.1).
+*Changed by the dsh-okf plugin from the official okf-generate skill.*
+
+This file lists every frontmatter field that OKF v0.3 defines. Section numbers refer to [`SPEC.md`](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md). OKF lets a producer add other keys. In these bundles a page carries only the fields below and those that the *Property registry* in the bundle's `SCHEMA.md` lists. `okf.js lint` fails on any other.
 
 ## Syntax (section 4)
 
@@ -15,11 +17,11 @@ This file lists every frontmatter field that OKF v0.3 defines. Section numbers r
 
 | Field | Status | Value |
 |---|---|---|
-| `type` | Required | A short descriptive string, for example `BigQuery Table`, `Metric`, `Playbook`, `Reference`, or `Attested Computation`. No central registry exists. A file without `type` is not a concept. |
+| `type` | Required | A type that the *Type registry* in the bundle's `SCHEMA.md` lists, spelled exactly as listed. A file without `type` is not a concept. |
 | `title` | Optional | The display name. A consumer can derive one from the file name. |
 | `description` | Optional | One sentence. Index files, search snippets, and previews use it. |
 | `resource` | Optional | A URI that identifies the underlying asset. Omit it for an abstract concept. |
-| `tags` | Optional | A YAML list of short strings. A scalar value is one tag. |
+| `tags` | Optional | A YAML list of short strings from the *Tag taxonomy* in `SCHEMA.md`. A scalar value is one tag. |
 
 ## Provenance (section 5.1)
 
@@ -32,6 +34,8 @@ This file lists every frontmatter field that OKF v0.3 defines. Section numbers r
 | `sources[].author` | Optional | The actor (section 7) that produced the source. It shows authority. |
 | `sources[].usage_count` | Optional | How often the source was used during `usage_window`. It shows liveness. Compare counts only by order of magnitude. |
 | `sources[].last_modified` | Optional | When the source last changed. It shows recency. |
+| `sources[].blob` | Not OKF, read by `okf.js drift` | The git blob hash of a file in the repository, to notice when it changes (`okf.js drift --hash <file>`). |
+| `sources[].sha256` | Not OKF, read by `okf.js drift` | The hash of a file under `sources/` or on this machine (`okf.js drift --sha256 <file>`). |
 | `usage_window` | Required with `usage_count` | A `{ from, to }` pair of timestamps, written next to `sources`. One entry can override it. |
 
 ## Trust (sections 5.2 and 5.3)
@@ -40,7 +44,7 @@ This file lists every frontmatter field that OKF v0.3 defines. Section numbers r
 |---|---|---|
 | `generated` | Optional | `{ by, at }`. It records how the current content was produced. |
 | `generated.by` | Required in `generated` | An actor (section 7). |
-| `generated.at` | Optional | The time of the last change in meaning. A change to format, whitespace, or links does not change it. |
+| `generated.at` | Optional | The time of the last change. It is the page's date: write no `created` or `updated` key. |
 | `verified` | Optional | A list of `{ by, at }` confirmation events. Both keys are required in an event. A single mapping counts as a list with one entry. |
 
 A consumer derives the trust tier from the current events only. An event is current when its `at` is equal to or later than `generated.at`, or when `generated` is absent.
@@ -55,13 +59,13 @@ A consumer derives the trust tier from the current events only. An event is curr
 
 | Field | Status | Value |
 |---|---|---|
-| `status` | Optional | `draft`, `stable`, or `deprecated`. A missing value means `stable`. Any other value means that the concept is not current. |
+| `status` | Write it on every page | `draft` for every page that an agent wrote or changed, `stable` once a person reviewed it, `deprecated` when it is retired. Lint fails on any other value. A missing value means `stable`. |
 | `superseded_by` | Optional | The path of the concept that replaces this one. It has a meaning only with `status: deprecated`. |
-| `stale_after` | Optional | A timestamp. The concept is stale when the current time is at or after it. A value that does not parse counts as stale. |
+| `stale_after` | Optional | A timestamp. A review sets it, 182 days ahead unless the person gives a date. The concept is stale when the current time is at or after it. A value that does not parse counts as stale. |
 
 ## Attested Computation (section 10)
 
-These fields apply to a concept with `type: Attested Computation`.
+These fields apply to a concept with `type: Attested Computation`, in a bundle whose *Type registry* lists that type.
 
 | Field | Status | Value |
 |---|---|---|

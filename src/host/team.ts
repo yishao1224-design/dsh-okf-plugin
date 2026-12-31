@@ -1,8 +1,8 @@
 /**
  * The Team Wiki: one hub repository holding every project's OKF bundle, with
  * the projects listed in its AGENTS.md registry (see registry.ts), the shared
- * toolchain `scripts/okf.js` and the official OKF skills under `skills/`
- * (okf-generate, okf-consume), and `published/Projects/<project>/`
+ * toolchain `scripts/okf.js` and the skills under `skills/`
+ * (okf-generate and the hub's own wiki-*), and `published/Projects/<project>/`
  * (pages kb-publish renders for people, synced to the Azure DevOps wiki after
  * merge). Without a registry, every folder holding a SCHEMA.md under the wiki
  * root (default: the repository root) is a project.
@@ -27,7 +27,7 @@
  *   session with it prefilled to fill in the schema.
  *
  * **Open pull request** runs the OKF toolchain (`links`, `index`, `lint` with
- * the official validator, `log`; see okf/toolchain.ts) over the project's
+ * `log`; see okf/toolchain.ts) over the project's
  * bundle in the workspace, resets any reviewed page that was edited
  * without resetting its stamp, commits only the project wiki's folder, pushes
  * the branch and opens or updates the pull request, labelled for auto-merge
@@ -59,7 +59,7 @@ import { affectedPages, skillPreamble, linesAbout, parseNameStatus as parseCodeC
 import { bundleFrontmatters, recordedCommits, recordSync, setWikiName } from '../okf/sync.ts'
 import { describeReview, markReviewed, REVIEW_VALID_DAYS, reviewState, stampAgentEdit, today } from './review.ts'
 import { run } from './run.ts'
-import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, runOfficialValidator, writeIndex } from '../okf/toolchain.ts'
+import { appendLog, bundleFiles, expandLinks, formatLint, initBundle, lint as lintBundle, migrateBundle, writeIndex } from '../okf/toolchain.ts'
 import { freshness } from '../okf/time.ts'
 import type {
   ChangedPage, ChangesAnswer, DiscardAnswer, ResetAnswer, GitProvider, ImportSummary, LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PublishAnswer, ReposAnswer, ReviewAnswer, SyncAnswer, SyncedRepo,
@@ -98,15 +98,11 @@ export interface TeamOptions {
   readonly dir: string
   readonly library: Library
   readonly git: string
-  /** The Python executable that runs the official OKF validator. */
-  readonly python: string
   /** Where the hub keeps the toolchain command (`scripts/okf.js`), relative to the repository. */
   readonly okfScript: string
-  /** The official validator the plugin ships (`skills/okf-generate/scripts/validate.py`). */
-  readonly okfValidator?: string
   /**
    * What Set up the hub writes: a folder copied as is, plus single files
-   * (repository path → source file): the toolchain, the official skills, the
+   * (repository path → source file): the toolchain, the skills, the
    * CI checker and the workflows. The single files are the hub's tooling,
    * which a later round refreshes when the plugin's toolchain is newer.
    */
@@ -1876,17 +1872,37 @@ export function openTeam(options: TeamOptions): Team {
       : ['Fill in the Domain, types and tags from the project\'s code instead of asking me, then continue with this task:', '', code.replace(`${skillPreamble(record.wiki)}\n\n`, '')],
   ].join('\n')
 
-  /** The hub's tooling: the single files Set up the hub writes (toolchain, official skills, checker, workflows). */
+  /** The hub's tooling: the single files Set up the hub writes (toolchain, skills, checker, workflows). */
   const tooling = (): Array<[string, string]> => Object.entries(options.hubTemplate?.files ?? {})
   /** Files of the retired Python toolchain a hub may still carry. */
   const LEGACY_TOOLING = ['scripts/okf.py']
+  /** Files an older plugin put in the hub that its template no longer has. */
+  const RETIRED_CONSUME = ['skills/okf-consume/SKILL.md', 'skills/okf-consume/references/trust.md', 'skills/okf-consume/scripts/scan.py']
+  /** Retired too, but workflows copied to `.github/workflows/` before then read it from the repository. */
+  const RETIRED_VALIDATOR = 'skills/okf-generate/scripts/validate.py'
+
+  /**
+   * The workflows a hub has turned on that still read the retired validator.
+   * Removing it first would fail every pull request's check.
+   * @param repo - the workspace.
+   * @returns their paths.
+   */
+  const validatorUsers = async (repo: string): Promise<string[]> => {
+    const names = await readdir(join(repo, '.github', 'workflows')).catch(() => [] as string[])
+    const users: string[] = []
+    for (const name of names.filter(name => /\.ya?ml$/i.test(name)).sort()) {
+      if ((await readFile(join(repo, '.github', 'workflows', name), 'utf8').catch(() => '')).includes('validate.py')) users.push(`.github/workflows/${name}`)
+    }
+    return users
+  }
 
   /**
    * Keep a workspace's tooling current. The plugin's toolchain (`okfScript`)
    * is copied in when the hub has none or an older one (a lower
-   * `TOOLCHAIN_VERSION`); the rest of the tooling (official skills, checker,
+   * `TOOLCHAIN_VERSION`); the rest of the tooling (skills, checker,
    * workflows) travels with it then. A hub whose toolchain is the same version
-   * or newer is left alone. A hub
+   * or newer is left alone, except that files the template no longer has go
+   * (the old validator only once no workflow reads it). A hub
    * still on the retired `scripts/okf.py` loses it, and its AGENTS.md rules
    * (above the project registry) are rewritten for the new toolchain.
    * @param repo - the workspace.
@@ -1912,6 +1928,13 @@ export function openTeam(options: TeamOptions): Team {
       if (current !== undefined && current.equals(next)) continue
       await mkdir(join(target, '..'), { recursive: true })
       await writeFile(target, next)
+      changed = true
+    }
+    const retired = (await validatorUsers(repo)).length === 0 ? [...RETIRED_CONSUME, RETIRED_VALIDATOR] : RETIRED_CONSUME
+    for (const path of retired) {
+      const target = join(repo, ...path.split('/'))
+      if (!(await isFile(target))) continue
+      await rm(target, { force: true })
       changed = true
     }
     let migrated = false
@@ -2110,7 +2133,7 @@ export function openTeam(options: TeamOptions): Team {
     // What a wiki pull request may carry: the bundle, the project's published pages, and AGENTS.md.
     // A hub without the current toolchain gets the plugin's copy in this pull request (a person merges it once).
     await ensureToolchain(repo)
-    const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING]
+    const toolingPaths = [...tooling().map(([path]) => path), ...LEGACY_TOOLING, ...RETIRED_CONSUME, RETIRED_VALIDATOR]
     const toolingChanged = parseStatus(await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...toolingPaths]).catch(() => '')).map(change => change.path)
     // AGENTS.md (the registry and the hub's rules) comes along too; judge() then marks the pull request for a person.
     const scope = [...roundPaths(record), ...toolingChanged]
@@ -2118,8 +2141,10 @@ export function openTeam(options: TeamOptions): Team {
     if (toolingChanged.length > 0) {
       notes.push(`This pull request also brings the hub's tooling up to the plugin's (${toolingChanged.length > 6 ? `${toolingChanged.slice(0, 6).join(', ')} and ${String(toolingChanged.length - 6)} more` : toolingChanged.join(', ')}). It needs a person once.`)
       if (toolingChanged.some(path => path.startsWith('.github/wiki/workflows/'))) notes.push('The workflows under .github/wiki/workflows/ changed: copy them to .github/workflows/ again after merging, so CI runs the new toolchain.')
+      const users = await isFile(join(repo, ...RETIRED_VALIDATOR.split('/'))) ? await validatorUsers(repo) : []
+      if (users.length > 0) notes.push(`${RETIRED_VALIDATOR} is retired (okf.js lint does its checks), but ${users.join(' and ')} still read${users.length === 1 ? 's' : ''} it, so it stays for now. Once the new copies from .github/wiki/workflows/ are in place, the next round removes it.`)
     }
-    if (toolingChanged.some(path => LEGACY_TOOLING.includes(path))) notes.push('scripts/okf.py is retired: the hub now uses scripts/okf.js and the official OKF skills under skills/, and AGENTS.md says so.')
+    if (toolingChanged.some(path => LEGACY_TOOLING.includes(path))) notes.push('scripts/okf.py is retired: the hub now uses scripts/okf.js and the skills under skills/, and AGENTS.md says so.')
     let title = request.title?.trim() ?? ''
     let summary = request.summary?.trim() ?? ''
 
@@ -2156,16 +2181,6 @@ export function openTeam(options: TeamOptions): Team {
       expandLinks(bundle)
       writeIndex(bundle)
       const report = lintBundle(bundle)
-      if (options.okfValidator !== undefined) {
-        const official = runOfficialValidator(bundle, options.okfValidator, options.python)
-        if (official.ran) {
-          report.errors.push(...official.errors.map(line => `official ${line}`))
-          report.warnings.push(...official.warnings.map(line => `official ${line}`))
-          report.infos.push(...official.infos.map(line => `official ${line}`))
-        } else {
-          notes.push(`The official OKF validator did not run (${official.skipped ?? 'unknown reason'}); it needs Python 3.9+ with PyYAML. CI runs it before merging.`)
-        }
-      }
       lint = formatLint(report)
       if (report.errors.length > 0) {
         throw new LibraryError('lint-failed', `lint failed, so nothing was committed or pushed. Ask the session to fix these, then try again:\n${lint.slice(0, 6000)}`, 422)
@@ -2344,7 +2359,7 @@ export function openTeam(options: TeamOptions): Team {
       const email = await git(temp, ['config', 'user.email']).catch(() => '')
       const identity = email === '' ? (/^(.*?)\s*<([^>]+)>$/.exec(options.commitAuthor) ?? []) : []
       const who = identity.length === 3 ? ['-c', `user.name=${identity[1] ?? ''}`, '-c', `user.email=${identity[2] ?? ''}`] : []
-      await git(temp, [...who, 'commit', '--quiet', '-m', `Set up the team wiki hub\n\nAGENTS.md with an empty project registry, ${options.okfScript} (the OKF toolchain),\nthe official OKF skills under skills/, published/Projects/,\nand the auto-merge checker and workflows under .github/wiki/.`])
+      await git(temp, [...who, 'commit', '--quiet', '-m', `Set up the team wiki hub\n\nAGENTS.md with an empty project registry, ${options.okfScript} (the OKF toolchain),\nthe skills under skills/, published/Projects/,\nand the auto-merge checker and workflows under .github/wiki/.`])
       await git(temp, ['push', '--quiet', team.url, `HEAD:refs/heads/${base}`], token)
     } finally {
       await rm(temp, { recursive: true, force: true })

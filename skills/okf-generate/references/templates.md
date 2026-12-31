@@ -1,16 +1,19 @@
 # OKF v0.3 templates
 
-Copy a template, replace each `<placeholder>`, and delete each line that you cannot fill from a source. The templates follow the v0.3 examples: timestamps and actors are quoted, path fields start with `/`, and links in the body are relative to the file.
+*Changed by the dsh-okf plugin from the official okf-generate skill.*
+
+Copy a template, replace each `<placeholder>`, and delete each line that you cannot fill from a source. Each `type` is one that the *Type registry* in the bundle's `SCHEMA.md` lists; the templates use the types that a new bundle starts with. Timestamps and actors are quoted, and links in the body are relative to the file.
 
 ## Concept that describes an asset
 
 ````markdown
 ---
-type: BigQuery Table
+type: Entity
 title: <Display name>
 description: <One sentence that states what one row represents.>
 resource: https://console.cloud.google.com/bigquery?p=<project>&d=<dataset>&t=<table>
 tags: [<tag>, <tag>]
+status: draft
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 sources:
   - id: <table-schema>
@@ -39,14 +42,15 @@ sources:
 
 ````markdown
 ---
-type: Metric
+type: Concept
 title: <Metric name>
 description: <One sentence that defines the metric.>
 tags: [<tag>]
+status: draft
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 sources:
   - id: <policy>
-    resource: /policies/<policy>.md
+    resource: <URL of the document; a repository file at a commit>
     title: <Document title>
 ---
 
@@ -54,14 +58,12 @@ sources:
 
 <What the metric measures, and the rules that define it.>[^<policy>]
 
-The sanctioned computation is [<computation title>](../computations/<name>.md). Use it instead of a new query.
-
 [^<policy>]: <Document title>
 ````
 
 ## Attested Computation
 
-Use this template only with a computation from a sanctioned source.
+Use this template only with a computation from a sanctioned source, in a bundle whose *Type registry* lists `Attested Computation`.
 
 ````markdown
 ---
@@ -73,11 +75,12 @@ runtime: bigquery
 parameters:
   - { name: <name>, type: integer, required: true }
 executor:
-  resource: /references/skills/<run-on-bq>.md
+  resource: <URL or /path of the run instructions>
   receipt: [job_id, executed_sql, result]
 attester:
-  resource: /references/attesters/<sql-equality>.py
+  resource: <URL or /path of the attester>
 stale_after: "<YYYY-MM-DD at the end of the review cycle>"
+status: draft
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 sources:
   - id: <sanctioned-source>
@@ -104,11 +107,11 @@ Use this template to retire a concept, or to keep a short concept at the old pat
 
 ````markdown
 ---
-type: Metric
+type: Concept
 title: <Old name>
 description: <One sentence that says the concept is retired and what replaces it.>
 status: deprecated
-superseded_by: /metrics/<replacement>.md
+superseded_by: /<replacement>.md
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 ---
 
@@ -119,10 +122,11 @@ This concept is retired. Use [<replacement title>](<replacement>.md). <The reaso
 
 ````markdown
 ---
-type: Playbook
+type: Concept
 title: "<Task>: <situation>"
-description: <One sentence that states when to use this playbook.>
+description: <One sentence that states when to use this procedure.>
 tags: [<tag>]
+status: draft
 generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 ---
 
@@ -136,7 +140,9 @@ generated: { by: "<tool>/<model>", at: "<YYYY-MM-DDTHH:MM:SSZ>" }
 2. <Step.>
 ````
 
-## Root index
+## Index and log files
+
+Do not write these by hand. `okf.js index` writes each `index.md`, and `okf.js log "**Creation**: Added [Orders](orders.md) from the table schema."` adds a `log.md` entry under today's date. Only the frontmatter of the root `index.md` is yours to fill in:
 
 ````markdown
 ---
@@ -145,31 +151,4 @@ title: <Bundle name>
 description: <One sentence that states the scope of the bundle and when to use it.>
 license: <SPDX expression, such as CC-BY-4.0>
 ---
-
-# <Bundle name>
-
-* [Tables](tables/index.md) - <What the directory holds.>
-* [Metrics](metrics/index.md) - <What the directory holds.>
-````
-
-## Directory index
-
-An `index.md` below the bundle root has no frontmatter.
-
-````markdown
-# Tables
-
-* [Orders](orders.md) - One row per completed customer order.
-````
-
-## Log
-
-A `log.md` has no frontmatter.
-
-````markdown
-# Bundle history
-
-## <YYYY-MM-DD>
-
-* **Creation**: Added [Orders](tables/orders.md) from the BigQuery table schema.
 ````

@@ -659,7 +659,7 @@ function EmptyHub({ store, data, t }: { readonly store: OkfStore, readonly data:
         'AGENTS.md                     rules for agents + empty project registry',
         'README.md',
         'scripts/okf.js                shared OKF toolchain (lint, index, links, log, drift, migrate)',
-        'skills/okf-generate, okf-consume  the official OKF agent skills',
+        'skills/                       how agents write, sync and review pages',
         'published/Projects/           pages for the Azure DevOps wiki (generated)',
         '.github/wiki/check-pr.js      pull request checker',
         '.github/wiki/workflows/*.yml  lint, auto-merge and ADO sync (copy to .github/workflows to enable)',

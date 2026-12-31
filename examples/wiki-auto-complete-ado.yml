@@ -28,9 +28,6 @@ steps:
   - checkout: self
     fetchDepth: 0
     persistCredentials: true
-  - task: UsePythonVersion@0
-    inputs:
-      versionSpec: '3.12'
   - task: NodeTool@0
     inputs:
       versionSpec: '22.x'
@@ -54,15 +51,13 @@ steps:
       tools="$AGENT_TEMPDIRECTORY/okf"
       mkdir -p "$tools"
       if git show "$base:scripts/okf.js" > "$tools/okf.mjs" 2>/dev/null; then
-        git show "$base:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
-        python -m pip install --quiet pyyaml
-        node "$tools/okf.mjs" lint --bundle "$(check.wiki)" --official --validator "$tools/validate.py"
+        node "$tools/okf.mjs" lint --bundle "$(check.wiki)"
       else
         # A hub not yet moved off the retired Python toolchain.
         mkdir -p scripts && git show "$base:scripts/okf.py" > scripts/okf.py
-        python scripts/okf.py lint --bundle "$(check.wiki)"
+        python3 scripts/okf.py lint --bundle "$(check.wiki)"
       fi
-    displayName: Lint that project wiki (toolchain and official OKF validator from the base branch)
+    displayName: Lint that project wiki (toolchain from the base branch)
     condition: and(succeeded(), eq(variables['check.eligible'], 'true'))
   - bash: |
       curl --fail --silent --show-error -X PATCH \

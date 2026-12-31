@@ -16,8 +16,7 @@
  *   PR list with verdicts, New project wiki, a merged PR closing its workspace,
  *   and the built CI checker `lib/check-pr.js`.
  *
- * Needs a build (`npm run build`); the official validator runs when Python
- * has PyYAML. Usage: node scripts/team-smoke.mjs
+ * Needs a build (`npm run build`). Usage: node scripts/team-smoke.mjs
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,7 +31,6 @@ if (!existsSync(join(fixture, 'SCHEMA.md')) || !existsSync(join(root, 'lib', 'ok
   console.error('team-smoke: needs the fixture bundle (scripts/fixtures/bundle) and a build (lib/okf.js).')
   process.exit(2)
 }
-const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-okf-team-')))
 const failures = []
 const check = (condition, message) => { if (!condition) failures.push(message) }
@@ -127,7 +125,7 @@ const libraryDir = join(work, 'library')
 host.apply({
   connection: { fetch: { register: (route) => { routes.set(route.path, route); return async () => {} } } },
   inject: (_deps, callback) => { callback({ systemPrompt: { context: (c) => { contexts.push(c); return () => {} } }, tools: { register: () => () => {} } }) },
-}, { libraryDir, skills: false, team: { githubApi, python, agentActor: 'dsh/smoke' } })
+}, { libraryDir, skills: false, team: { githubApi, agentActor: 'dsh/smoke' } })
 
 async function api(path, { method = 'GET', query, body } = {}) {
   const route = routes.get(path)

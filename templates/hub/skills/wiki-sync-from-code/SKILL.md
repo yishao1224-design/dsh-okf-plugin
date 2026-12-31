@@ -92,7 +92,7 @@ sync then starts from the old commit again and misses nothing.
 node scripts/okf.js log "**Update**: <what the pages now say, with links>" --bundle <Bundle>
 node scripts/okf.js links --bundle <Bundle>
 node scripts/okf.js index --bundle <Bundle>
-node scripts/okf.js lint --official --bundle <Bundle>
+node scripts/okf.js lint --bundle <Bundle>
 ```
 
 Fix what lint reports, then commit, push and open the pull request as *Pull request rules*

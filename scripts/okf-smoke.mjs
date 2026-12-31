@@ -1,6 +1,6 @@
 // Smoke test for lib/okf.js, the OKF toolchain the plugin ships into hubs
-// and new knowledge bases (init, lint, index, links, log, drift, migrate),
-// and for its bridge to the official okf-generate validator.
+// and new knowledge bases (init, lint, index, links, log, drift, migrate).
+// What lint takes from the OKF spec is conformance-smoke.mjs's to test.
 // Run `npm run build` first.
 import { spawnSync, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,7 +11,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const okf = join(root, 'lib', 'okf.js')
-const validator = join(root, 'skills', 'okf-generate', 'scripts', 'validate.py')
 const work = mkdtempSync(join(tmpdir(), 'dsh-okf-toolchain-'))
 
 /**
@@ -36,8 +35,6 @@ function run(args, cwd = work) {
   const result = spawnSync(process.execPath, [okf, ...args], { cwd, encoding: 'utf8' })
   return { status: result.status, out: `${result.stdout}${result.stderr}` }
 }
-
-const pythonOk = spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' }).status === 0
 
 try {
   const version = run(['version'])
@@ -81,10 +78,9 @@ try {
   check(logged.includes('Update: dash \u2014 \u4e2d\u6587') && logged.includes('Update: caf\u00e9 \u2013 plain \u2014 \u4e2d\u6587') && !logged.includes('\u00e2\u20ac'), `log repairs mojibake ${logged}`)
   result = run(['lint'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle lints clean ${result.out}`)
-  if (pythonOk) {
-    result = run(['lint', '--official', '--validator', validator], kb)
-    check(result.status === 0 && result.out.includes('lint: 0 error(s)') && !result.out.includes('skipped'), `the official validator passes ${result.out}`)
-  } else console.log('okf-smoke: python3 with PyYAML not found; official validator not exercised')
+  // Workflows copied into a hub while lint could also run validate.py still pass these flags.
+  result = run(['lint', '--official', '--validator', join(work, 'no-such-validate.py')], kb)
+  check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the retired --official flags change nothing: ${result.out}`)
 
   // Orphans and dead ends: only links from page bodies count; index.md and log.md list everything.
   writeFileSync(join(kb, 'lonely.md'), '---\ntype: Concept\ntitle: Lonely\ndescription: Links nowhere.\nstatus: stable\nstale_after: "2027-06-09"\n---\n\n# Lonely\n\nNo links here.\n')
@@ -206,7 +202,7 @@ try {
   const folderIndex = readFileSync(join(kb, 'parts', 'index.md'), 'utf8')
   const rootIndex = readFileSync(join(kb, 'index.md'), 'utf8')
   check(folderIndex.startsWith('# Parts\n') && folderIndex.includes('* [Gadget](gadget.md)') && rootIndex.includes('# Folders\n\n* [Parts](parts/) - the parts of a widget\n* [Sources](sources/)') && !rootIndex.includes('gadget.md') && rootIndex.includes('(widget.md)') && readFileSync(join(kb, 'sources', 'index.md'), 'utf8').includes('(2026-12-09-note.txt) - TXT file'), `each index lists only its own folder; the root links the folder indexes: ${rootIndex}\n${folderIndex}`)
-  result = run(['lint', ...pythonOk ? ['--official', '--validator', validator] : []], kb)
+  result = run(['lint'], kb)
   check(result.status === 0 && result.out.includes('lint: 0 error(s), 0 warning(s)'), `the bundle with a topic folder lints clean ${result.out}`)
   writeFileSync(join(kb, 'parts', 'index.md'), '---\ntitle: x\n---\n# Parts\n')
   check(run(['lint'], kb).status === 1, 'an index.md below the root with frontmatter is an error')

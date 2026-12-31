@@ -1,1 +1,3 @@
 https://github.com/open-knowledge-format/open-knowledge-format/tree/527e81aff55992be21507e97004286789126f88c/skills
+okf-consume: unchanged.
+okf-generate: changed by the dsh-okf plugin to follow a team wiki's SCHEMA.md and okf.js; validate.py is left out, its checks are in okf.js lint.

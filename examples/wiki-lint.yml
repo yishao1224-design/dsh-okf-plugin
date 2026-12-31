@@ -3,8 +3,7 @@
 # Copy to .github/workflows/wiki-lint.yml in the hub, then make the job
 # `wiki-lint` a required status check on the base branch. The plugin's Set up
 # the hub puts this file under .github/wiki/workflows/, beside the checker
-# (.github/wiki/check-pr.js), the toolchain (scripts/okf.js) and the official
-# OKF validator (skills/okf-generate/) it runs.
+# (.github/wiki/check-pr.js) and the toolchain (scripts/okf.js) it runs.
 # Works on github.com and on GitHub Enterprise (set `runs-on` to your runners).
 #
 # It lints each project wiki the pull request changes or registers in AGENTS.md,
@@ -36,14 +35,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install the official validator's dependency
-        run: python -m pip install --quiet pyyaml
       - name: Lint the project wikis this pull request changes
         shell: bash
         run: |
@@ -57,16 +51,15 @@ jobs:
             exit 0
           fi
           from="HEAD^1"
-          if ! git diff --quiet "HEAD^1" HEAD -- scripts/okf.js skills/okf-generate/scripts/validate.py; then
+          if ! git diff --quiet "HEAD^1" HEAD -- scripts/okf.js; then
             from="HEAD"
-            echo "::warning::This pull request changes the linter, so its own copy was used. Review scripts/okf.js and skills/ before merging."
+            echo "::warning::This pull request changes the linter, so its own copy was used. Review scripts/okf.js before merging."
           fi
           git show "$from:scripts/okf.js" > "$tools/okf.mjs"
-          git show "$from:skills/okf-generate/scripts/validate.py" > "$tools/validate.py"
           failed=0
           while IFS= read -r wiki; do
             echo "== $wiki"
-            if ! node "$tools/okf.mjs" lint --bundle "$wiki" --official --validator "$tools/validate.py"; then
+            if ! node "$tools/okf.mjs" lint --bundle "$wiki"; then
               echo "::error::Lint failed for the project wiki $wiki"
               failed=1
             fi

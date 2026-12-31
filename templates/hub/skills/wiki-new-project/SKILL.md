@@ -57,7 +57,7 @@ after step 4 and say that the wiki has no pages yet.
 
 ## 6. Check and propose
 
-Finish with the `log`, `links`, `index` and `lint --official` commands of that skill, then open
+Finish with the `log`, `links`, `index` and `lint` commands of that skill, then open
 the pull request titled `Add the <Name> project wiki`. It changes `AGENTS.md`, so a person
 always decides on it, and it gets no `wiki-auto-merge` label.
 

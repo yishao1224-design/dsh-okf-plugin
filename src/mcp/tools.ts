@@ -3,7 +3,7 @@
  *
  * Every page a tool returns carries its trust: whether a person reviewed it,
  * its lifecycle stage and whether its `stale_after` has passed, so an agent
- * can say how far to rely on an answer (the okf-consume skill's rule).
+ * can say how far to rely on an answer.
  *
  * @module
  */

@@ -1,16 +1,11 @@
 /**
- * The OKF toolchain: the bundle chores the official OKF skills leave to the
- * project, ported from knowledgeAgent's retired `scripts/okf.py`.
+ * The OKF toolchain: the bundle chores the okf-generate skill leaves to the
+ * project, ported from knowledgeAgent's retired `scripts/okf.py`:
  *
- * Conformance to the OKF v0.3 spec is the official validator's job
- * (`skills/okf-generate/scripts/validate.py`, see {@link runOfficialValidator}).
- * This module keeps what is particular to a team wiki bundle:
- *
- * - `lint`: the bundle's own conventions (SCHEMA.md's type and property
+ * - `lint`: conformance to the OKF v0.3 spec (with conformance.ts, ported from
+ *   the official validate.py), and the bundle's own conventions (SCHEMA.md's type and property
  *   registries and tag taxonomy, deprecated pages say why, `sources/` files are cited and small,
- *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans)
- *   plus the few spec rules a bundle must never break, so it still guards a
- *   machine without Python;
+ *   pinned sources have not drifted, `[[wiki-links]]` are expanded, no orphans);
  * - `index`: regenerate the root `index.md`, keeping its frontmatter (SPEC §8.1),
  *   and one `index.md` per folder (SPEC §8);
  * - `links`: expand `[[slug]]` authoring shorthand into file-relative links;
@@ -26,7 +21,7 @@
  *
  * @module
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -34,6 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { list, parsePage, text } from '../host/frontmatter.ts'
 import type { FrontValue } from '../host/frontmatter.ts'
 import { dropKeys, joinPage, keyLines, RETIRED_KEYS, setKeys, sourceEntries, splitPage } from '../host/review.ts'
+import { checkFields, checkRootIndex, missingTarget, opensFrontmatter, readFrontmatter } from './conformance.ts'
 import { freshness } from './time.ts'
 
 /** The OKF version the toolchain writes and checks. */
@@ -43,7 +39,7 @@ export const OKF_VERSION = '0.3'
  * module, and to the hub's rules (templates/hub/AGENTS.md), checker and workflows, which travel with it: the plugin compares it with a wiki repository's `scripts/okf.js`
  * to decide whether that copy is out of date.
  */
-export const TOOLCHAIN_VERSION = '2026.12.31.4'
+export const TOOLCHAIN_VERSION = '2026.12.31.5'
 /** OKF `status` values (SPEC §5.4). */
 export const OKF_STATUSES = new Set(['draft', 'stable', 'deprecated'])
 /** The persistent "re-check this" flag on a stable page. */
@@ -54,7 +50,7 @@ export const RESERVED = new Set(['index.md', 'log.md'])
 export const ROOT_TOOL_DIRS = new Set(['scripts', 'skills', 'node_modules', 'dist', '__pycache__'])
 /** Project files beside the pages of a bundle that is its project's root. */
 export const ROOT_PROJECT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE.md'])
-/** The top-level properties OKF v0.3 defines (`KNOWN_KEYS` in the official validate.py): always allowed. */
+/** The top-level properties OKF v0.3 defines (`KNOWN_KEYS` in OKF's own validate.py): always allowed. */
 export const OKF_PROPERTIES = new Set([
   'type', 'title', 'description', 'resource', 'tags', 'sources', 'usage_window', 'generated', 'verified', 'status', 'superseded_by',
   'stale_after', 'runtime', 'parameters', 'computation', 'executor', 'attester', 'timestamp',
@@ -88,7 +84,7 @@ const SECTION_LAST = ['sources', 'archive']
 
 const LINK_RE = /(?<!!)\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
 const WIKILINK_RE = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g
-const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\](?!:)/g
+const FOOTNOTE_RE = /\[\^([^\]\s]+)\]/g
 const TAG_DEF_RE = /^\s*[-*]\s+`([A-Za-z0-9_-]+)`/gm
 const TYPE_ROW_RE = /^\|\s*`([A-Za-z0-9 _-]+)`\s*\|/gm
 const PROPERTY_ROW_RE = /^\|\s*`([^`\n]+)`\s*\|([^|\n]*)\|/gm
@@ -650,14 +646,19 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
 
   for (const page of pages) {
     const r = page.rel
+    const front = readFrontmatter(page.source)
+    if (front.state === 'broken') {
+      errors.push(`${r}:${String(front.line)}: the frontmatter cannot be read: ${front.why} (OKF §4)`)
+      continue
+    }
     const top = relative(root, page.path).split(sep)
     const archived = top[0] === 'archive'
     const isSource = top[0] === 'sources'
-    if (isSource && !page.hasFrontmatter) {
+    if (isSource && front.state === 'absent') {
       errors.push(`${r}: Markdown under sources/; only files handed over as-is (a workbook, PDF, image) live there, and no capture is kept in git`)
       continue
     }
-    if (!page.hasFrontmatter) {
+    if (front.state === 'absent') {
       // SPEC §3.2: not a concept, so consumers skip it.
       warnings.push(`${r}: not a concept (no frontmatter), so OKF readers skip it`)
       continue
@@ -666,6 +667,9 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     if (type === '') {
       warnings.push(`${r}: not a concept (no 'type' in the frontmatter), so OKF readers skip it`)
       continue
+    }
+    for (const finding of checkFields(front.meta, page.body, value => missingTarget(value, page.path, root))) {
+      ({ error: errors, warning: warnings, info: infos })[finding.level].push(`${r}: ${finding.message}`)
     }
     if (typesKnown !== undefined && !typesKnown.has(type)) errors.push(`${r}: type '${type}' is not in SCHEMA.md's type registry; use a listed type, or have a person add it to the registry first`)
     // Pages live at the root or in a topic folder SCHEMA.md lists; sources/ and archive/ have fixed meanings.
@@ -714,16 +718,12 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     if (archived && status !== '' && status !== 'deprecated') warnings.push(`${r}: under /archive/ but status is '${status}'; archived pages are 'deprecated'`)
     const tags = list(page.meta, 'tags')
     const fresh = freshness(text(page.meta, 'stale_after'), now)
-    if (fresh === 'malformed') warnings.push(`${r}: stale_after '${text(page.meta, 'stale_after') ?? ''}' does not parse, so readers treat the page as stale`)
-    else if (fresh === 'stale' && (status === '' || status === 'stable') && !tags.includes(REVIEW_TAG)) {
+    if (fresh === 'stale' && (status === '' || status === 'stable') && !tags.includes(REVIEW_TAG)) {
       warnings.push(`${r}: review overdue since ${text(page.meta, 'stale_after') ?? ''}; re-verify it, or tag it ${REVIEW_TAG} if that cannot be done now`)
     }
 
-    // sources: a resource each, unique ids, files that exist
+    // sources: unique ids, files that exist, pins
     const entries = sourceEntries(page.source)
-    const sourcesLines = splitPage(page.source) === undefined ? undefined : keyLines(splitPage(page.source)?.block ?? [], 'sources')
-    const declared = sourcesLines === undefined ? 0 : sourcesLines.slice(1).filter(line => /^\s*-/.test(line)).length || (/\[.+\]/.test(sourcesLines[0] ?? '') ? entries.length : 0)
-    if (declared > entries.length) errors.push(`${r}: ${String(declared - entries.length)} source entr${declared - entries.length === 1 ? 'y has' : 'ies have'} no 'resource'`)
     const ids = new Set<string>()
     for (const entry of entries) {
       const target = resolveTarget(entry.resource, page.path, root)
@@ -740,8 +740,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
     // Per-claim attribution is a footnote whose label is a source id (SPEC §5.1).
     const prose = stripCode(page.body)
-    for (const label of new Set([...prose.matchAll(FOOTNOTE_REF_RE)].map(match => match[1] ?? ''))) {
-      if (!ids.has(label) && !/^\d+$/.test(label)) warnings.push(`${r}: footnote [^${label}] has no sources entry with that id`)
+    for (const label of new Set([...prose.matchAll(FOOTNOTE_RE)].map(match => match[1] ?? ''))) {
+      if (!ids.has(label)) warnings.push(`${r}: footnote [^${label}] has no sources entry with that id`)
     }
     const bare = [...ids].filter(id => new RegExp(`(?<![!^\\]])\\[${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\](?![(:[])`).test(prose))
     if (bare.length > 0) infos.push(`${r}: cites ${bare.map(id => `[${id}]`).join(', ')} inline; OKF v0.3 cites with footnotes ([^id]), which 'okf.js migrate' converts`)
@@ -752,11 +752,8 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
     }
 
     // links (no minimum: a page only has to be reachable, see the orphan check below)
-    for (const match of prose.matchAll(LINK_RE)) {
-      const target = resolveTarget(match[1] ?? '', page.path, root)
-      if (target === undefined) continue
-      if (!inside(target, root)) continue
-      if (target.endsWith('.md') && !known.has(target) && !RESERVED.has(target.split(sep).at(-1) ?? '') && !existsSync(target)) infos.push(`${r}: link to a not-yet-written page (${match[1] ?? ''})`)
+    for (const href of new Set([...prose.matchAll(LINK_RE)].map(match => match[1] ?? ''))) {
+      if (missingTarget(href, page.path, root)) warnings.push(`${r}: link to ${href}, which does not exist in the bundle`)
     }
 
     for (const match of prose.matchAll(WIKILINK_RE)) {
@@ -793,10 +790,10 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   // Reserved files (SPEC §8, §9).
   for (const path of markdownFiles(root)) {
     const name = path.split(sep).at(-1) ?? ''
-    if (name === 'index.md' && dirname(path) !== resolve(root) && parsePage(read(path) ?? '').hasFrontmatter) errors.push(`${rel(root, path)}: an index.md below the bundle root has no frontmatter (OKF §8)`)
+    if (name === 'index.md' && dirname(path) !== resolve(root) && opensFrontmatter(read(path) ?? '')) errors.push(`${rel(root, path)}: an index.md below the bundle root has no frontmatter (OKF §8)`)
     if (name === 'log.md') {
       const source = read(path) ?? ''
-      if (parsePage(source).hasFrontmatter) errors.push(`${rel(root, path)}: log.md has no frontmatter (OKF §9)`)
+      if (opensFrontmatter(source)) errors.push(`${rel(root, path)}: log.md has no frontmatter (OKF §9)`)
       const dates = [...source.matchAll(/^##\s+(.+?)\s*$/gm)].map(match => match[1] ?? '')
       for (const heading of dates) if (!/^\d{4}-\d{2}-\d{2}$/.test(heading)) errors.push(`${rel(root, path)}: log heading '## ${heading}' is not YYYY-MM-DD (OKF §9)`)
       const sorted = [...dates].sort().reverse()
@@ -808,7 +805,14 @@ export function lint(root: string, options: { readonly now?: number } = {}): Lin
   }
   const index = read(join(root, 'index.md'))
   if (index === undefined) warnings.push('/index.md: missing; run \'okf.js index\'')
-  else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
+  else {
+    const front = readFrontmatter(index)
+    if (front.state === 'broken') errors.push(`/index.md:${String(front.line)}: the frontmatter cannot be read: ${front.why} (OKF §4)`)
+    else if (text(parsePage(index).meta, 'okf_version') !== OKF_VERSION) warnings.push(`/index.md: okf_version is not "${OKF_VERSION}"; run 'okf.js migrate'`)
+    if (front.state === 'ok') {
+      for (const finding of checkRootIndex(front.meta, value => missingTarget(value, join(root, 'index.md'), root))) warnings.push(`/index.md: ${finding.message}`)
+    }
+  }
 
   return { errors, warnings, infos, concepts: concepts.length }
 }
@@ -1200,7 +1204,7 @@ export function migrateBundle(root: string, options: { readonly dryRun?: boolean
 
 /**
  * The starter SCHEMA.md: the bundle's own conventions, layered on the OKF
- * v0.3 spec and the official okf-generate skill.
+ * v0.3 spec and the okf-generate skill.
  * @param name - the knowledge base's display name.
  * @returns the text.
  */
@@ -1215,7 +1219,7 @@ status: stable
 # ${name} — Schema & Conventions
 
 Pages follow [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
-as the official \`okf-generate\` skill writes them. This file adds what is
+as the \`okf-generate\` skill writes them. This file adds what is
 particular to this bundle: its domain, page types, properties, folders, tags and team rules.
 
 # Domain
@@ -1234,8 +1238,7 @@ particular to this bundle: its domain, page types, properties, folders, tags and
 | \`Schema\` | This file only |
 
 Every page's \`type\` is one of these, spelled exactly as listed; folders do not
-encode it. The example types in \`okf-generate\` do not apply to this bundle.
-Never make up a type. When none fits, ask the owner: a new type is added to
+encode it. Never make up a type. When none fits, ask the owner: a new type is added to
 this table only after they agree, before any page uses it;
 \`okf.js lint\` fails on a page whose type is not listed.
 
@@ -1314,7 +1317,7 @@ run \`index\`: each folder gets its own \`index.md\`.
   the reader. There is no minimum, but lint warns about an orphan (no other
   page's body links to it; index.md and log.md do not count) and notes a dead
   end (a page that links to no other page).
-- **Saved answers.** Answering with \`okf-consume\` writes nothing. When an
+- **Saved answers.** Answering a question writes nothing. When an
   answer took real work and the user asks to keep it, write it with
   \`okf-generate\` as a \`type: Query\` page in \`queries/\`, \`status: draft\`: the question as
   the title, the conclusion first, then the reasoning. Link the pages it drew
@@ -1426,52 +1429,6 @@ export function initBundle(root: string, options: { readonly name: string, reado
   writeIndex(root, { title: options.name, ...options.description === undefined ? {} : { description: options.description } })
   if (fresh) made.push('index.md')
   return made
-}
-
-// ───────────────────────────────────────────────────── official validator
-
-/** What the official validator reported. */
-export interface OfficialReport {
-  /** False when it could not run (no Python, no PyYAML, no script). */
-  readonly ran: boolean
-  readonly errors: string[]
-  readonly warnings: string[]
-  readonly infos: string[]
-  /** Why it did not run. */
-  readonly skipped?: string
-}
-
-/**
- * Run the official OKF validator (`okf-generate/scripts/validate.py`) on a bundle.
- * @param root - the bundle root.
- * @param validator - the script.
- * @param python - the Python executable.
- * @returns its findings, or why it did not run.
- */
-export function runOfficialValidator(root: string, validator: string, python: string): OfficialReport {
-  if (!existsSync(validator)) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${validator} is missing` }
-  const result = spawnSync(python, [validator, root, '--json'], { encoding: 'utf8', timeout: 120_000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } })
-  if (result.error !== undefined) return { ran: false, errors: [], warnings: [], infos: [], skipped: `${python} could not run (${result.error.message})` }
-  if (result.status === 2) return { ran: false, errors: [], warnings: [], infos: [], skipped: (result.stderr || result.stdout).trim().split('\n').at(-1) ?? 'usage or setup problem' }
-  let report: { findings?: Array<{ path: string, line: number | null, level: string, code: string, message: string }> }
-  try {
-    report = JSON.parse(result.stdout) as typeof report
-  } catch {
-    return { ran: false, errors: [], warnings: [], infos: [], skipped: 'its output was not JSON' }
-  }
-  const errors: string[] = []
-  const warnings: string[] = []
-  const infos: string[] = []
-  for (const finding of report.findings ?? []) {
-    // Extension keys (I203) are lint's to judge, against SCHEMA.md's property registry.
-    if (finding.code === 'I203') continue
-    const where = `/${finding.path.replace(/^\/+/, '')}${finding.line === null ? '' : `:${String(finding.line)}`}`
-    const line = `${where}: ${finding.code} ${finding.message}`
-    if (finding.level === 'error') errors.push(line)
-    else if (finding.level === 'warning') warnings.push(line)
-    else infos.push(line)
-  }
-  return { ran: true, errors, warnings, infos }
 }
 
 /**

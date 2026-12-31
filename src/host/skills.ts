@@ -1,9 +1,9 @@
 /**
  * The knowledge-base skills this plugin ships, offered to DSH as a skill provider.
  *
- * `skills/` beside the built module holds the official OKF agent skills,
- * okf-generate and okf-consume, vendored unchanged and pinned to one commit by
- * `scripts/sync-skills.mjs` (`skills/VERSION`). Each keeps its folder, so its
+ * `skills/` beside the built module holds the OKF agent skills okf-generate
+ * (changed to follow a bundle's SCHEMA.md and okf.js) and okf-consume, taken
+ * from one upstream commit by `scripts/sync-skills.mjs` (`skills/VERSION`). Each keeps its folder, so its
  * `scripts/` and `references/` resolve from the skill's resource base.
  *
  * They are registered with `ctx.skills.registerProvider` (the way DSH's own
