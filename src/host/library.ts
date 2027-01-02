@@ -347,7 +347,7 @@ export function openLibrary(options: LibraryOptions): Library {
     update: (id, force = false) => serial(async () => {
       const data = await load()
       const entry = find(data, id)
-      if (entry.team !== undefined) throw new LibraryError('team-workspace', 'This is a Team Wiki maintenance workspace. Its pull request carries the changes; Maintain on the Team Wiki page starts a fresh one after it merges.')
+      if (entry.team !== undefined) throw new LibraryError('team-workspace', 'This is a Team Wiki maintenance workspace. Its pull request carries the changes; Edit wiki on the Wiki Workbench page starts a fresh one after it merges.')
       if (entry.origin.kind !== 'git') throw new LibraryError('not-git', 'This bundle was added from a local folder; there is nothing to update from.')
       const checkout = join(repos, id)
       if (entry.workspace !== undefined && force) throw new LibraryError('editing', 'This bundle is being edited, so Update never discards changes. Discard them with git in its workspace if that is what you want.', 409)

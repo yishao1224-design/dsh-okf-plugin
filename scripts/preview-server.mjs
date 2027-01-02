@@ -79,6 +79,7 @@ const page = `<!doctype html>
   .composer .row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 18px; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
   #overlay { position: absolute; inset: 0; pointer-events: none; }
   #rightbar { width: 440px; flex: none; display: flex; flex-direction: column; border-left: .5px solid var(--dsw-alias-border-l3); }
+  #rightbar[hidden] { display: none; }
   #rightbar .strip { display: flex; gap: 6px; padding: 6px 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); border-bottom: .5px solid var(--dsw-alias-border-l3); }
   #rightbar .strip span[aria-current] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-active); border-radius: 6px; padding: 2px 8px; }
   #rightbar-body { flex: 1; min-height: 0; }

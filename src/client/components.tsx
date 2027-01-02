@@ -35,7 +35,7 @@ export function useOkf(store: OkfStore): OkfState {
 }
 
 /** Props of {@link Button}. */
-interface ButtonProps {
+export interface ButtonProps {
   readonly onClick?: () => void
   readonly children: ReactNode
   readonly variant?: 'primary' | 'danger' | undefined

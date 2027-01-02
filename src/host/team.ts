@@ -1743,7 +1743,7 @@ export function openTeam(options: TeamOptions): Team {
       const projects = await projectsIn(mainDir, team)
       if (await exists(join(mainDir, folder)) || projects.some(project => project.folder === folder)) throw new LibraryError('exists', `${folder} already exists in the team repository.`, 409)
       if (projects.some(project => project.name.toLowerCase() === name.toLowerCase())) throw new LibraryError('exists', `The registry already has a project named ${name}.`, 409)
-      if (await openRecordOf(data, folder) !== undefined) throw new LibraryError('exists', `A workspace for ${folder} is already open. Use Maintain on it.`, 409)
+      if (await openRecordOf(data, folder) !== undefined) throw new LibraryError('exists', `A workspace for ${folder} is already open. Use Continue editing on it.`, 409)
       const template = request.template ?? 'default'
       let schemaFrom: string | undefined
       let importFrom: LibraryEntry | undefined
@@ -2100,7 +2100,7 @@ export function openTeam(options: TeamOptions): Team {
       return { record: open, note: `${was} already ${how}; this goes to the round on ${open.branch}.` }
     }
     if (await leftoverOf(data, finished) === undefined) {
-      throw new LibraryError('closed', `${was} already ${how} and nothing in ${finished.wiki} changed since. Edit pages first, or press Maintain to start the next round in the same folder.`, 409)
+      throw new LibraryError('closed', `${was} already ${how} and nothing in ${finished.wiki} changed since. Edit pages first, or press Edit wiki to start the next round in the same folder.`, 409)
     }
     const out: { carried?: boolean, stashed?: boolean } = {}
     const record = await newWorkspace(data, finished.wiki, finished.wikiName, false, out)
