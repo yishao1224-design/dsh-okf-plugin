@@ -11,7 +11,7 @@ The team's knowledge, one [OKF v0.3](https://github.com/open-knowledge-format/op
 | `published/Projects/` | Pages rendered for the Azure DevOps wiki; generated, reviewed in pull requests |
 | `.github/wiki/` | The pull request checker and the workflows to enable |
 
-Maintain it from DSH's **Team Wiki** page: New project wiki, Maintain, Open pull request, Publish.
+Maintain it from DSH's **Wiki Workbench** page: New project wiki, Edit wiki, Open pull request, Publish.
 
 ## Turning on the workflows
 

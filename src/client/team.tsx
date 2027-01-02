@@ -1,21 +1,24 @@
 /**
  * The Team Wiki page: a sidebar entry (`sidebar.panellist`) that shows a
- * `main` panel listing the team wiki repository's project wikis, their review
- * counts and open pull requests, with New project wiki and Maintain (each opens
- * a session in its own maintenance workspace). The All bundles tab is the
- * plugin's existing library.
+ * `main` panel with one table of the team wiki repository's projects (reviewed
+ * pages, code, pull request) and, per project, a page with what to do next, its
+ * pages, pull requests and settings. New project wiki and Edit wiki each open a
+ * session in the project's own maintenance workspace. The Local library tab is
+ * the plugin's existing library.
  *
  * Two helpers ride along in a maintenance session: a header button that opens
  * the Open pull request dialog, and that dialog itself (in `shell.overlay`).
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { PanelIconProps, Translate } from '../types/contract.ts'
 import type { LibraryEntry, MaintainAnswer, MaintainRecord, OpenPrAnswer, ProjectWiki, PullView, ReposAnswer, ReviewAnswer, SyncedRepo, TeamStatus, WikiPage } from '../types/okf.ts'
 import { BookIcon, Button, useOkf } from './components.tsx'
-import type { OkfInjected } from './components.tsx'
+import type { ButtonProps, OkfInjected } from './components.tsx'
 import type { OkfKey } from './locales.ts'
 import type { AgentAsker, OkfState, OkfStore, OpenOutcome } from './store.ts'
 import { st, sx } from './styles.ts'
+import { CODE_TONE, codeStanding, needsAttention, needsReview, projectRows, PULL_TONE, pullStanding, reposOf, worstCode, worstPull } from './team-status.ts'
+import type { CodeStanding, ProjectRow, PullStanding, Tone } from './team-status.ts'
 import { repoLabel, webUrl } from '../shared/gitweb.ts'
 
 /** How often an open workspace pull request is checked for a merge. */
@@ -44,8 +47,11 @@ export function TeamWikiIcon({ size }: PanelIconProps): ReactNode {
 /** Props of {@link TeamWikiPage}. */
 export type TeamWikiPageProps = OkfInjected & { readonly t: T }
 
+/** Which project the page last showed, so coming back from a session lands there again. */
+const lastProject = new WeakMap<OkfStore, string>()
+
 /**
- * The page.
+ * The page: the project table, or one project.
  * @param props - store and translate seat.
  * @returns the page.
  */
@@ -53,6 +59,7 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
   const state = useOkf(store)
   const team = state.team
   const [tab, setTab] = useState<'wikis' | 'bundles'>('wikis')
+  const [project, setProject] = useState<string | undefined>(() => lastProject.get(store))
   const [creating, setCreating] = useState(false)
   const [changingRepo, setChangingRepo] = useState(false)
   const [resetting, setResetting] = useState(false)
@@ -78,6 +85,11 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
       window.clearInterval(timer)
     }
   }, [store, waiting])
+  const open = (folder: string | undefined): void => {
+    if (folder === undefined) lastProject.delete(store)
+    else lastProject.set(store, folder)
+    setProject(folder)
+  }
 
   if (data === undefined) {
     return (
@@ -94,49 +106,212 @@ export function TeamWikiPage({ store, t }: TeamWikiPageProps): ReactNode {
       <div style={st('twPage')}>
         <PageHeader t={t} />
         {team.notice !== undefined && <Notice store={store} notice={team.notice} t={t} />}
-        <ConnectForm store={store} t={t} current={data.team} onDone={() => { setChangingRepo(false) }} onCancel={data.team === undefined ? undefined : () => { setChangingRepo(false) }} />
+        <ConnectForm store={store} t={t} current={data.team} onDone={() => { open(undefined); setChangingRepo(false) }} onCancel={data.team === undefined ? undefined : () => { setChangingRepo(false) }} />
       </div>
     )
   }
-  const busy = team.status.status === 'loading'
+  const rows = projectRows(data, team.pulls.data?.pulls)
+  const row = rows.find(candidate => candidate.folder === project)
+  const notices = (
+    <>
+      {team.notice !== undefined && <Notice store={store} notice={team.notice} t={t} />}
+      {team.status.status === 'failed' && <div style={{ ...st('twNotice'), ...st('error'), margin: '12px 32px 0' }}>{team.status.error}</div>}
+      {!data.hasToken && data.team.provider === 'github' && <div style={st('twHint')}>{t('team.noToken')}</div>}
+      {!data.hasToken && data.team.provider === 'azure-devops' && <div style={st('twHint')}>{t('team.noTokenAzure')}</div>}
+    </>
+  )
+  if (row !== undefined) {
+    return (
+      <div style={st('twPage')}>
+        <ProjectPage key={row.folder} store={store} state={state} data={data} row={row} rows={rows} notices={notices} onOpen={open} t={t} />
+      </div>
+    )
+  }
+  const busy = team.status.status === 'loading' || team.pulls.status === 'loading'
+  const web = webUrl(data.team.url)
   return (
     <div style={st('twPage')}>
-      <PageHeader t={t} repo={data.team.name} branch={data.baseBranch}>
-        <Button disabled={busy} title={data.refreshedAt === undefined ? undefined : t('team.refreshedAt', { at: new Date(data.refreshedAt).toLocaleString() })} onClick={() => { void store.refreshTeam() }}>{busy ? t('team.refreshing') : t('team.refresh')}</Button>
-        <Button onClick={() => { setChangingRepo(true) }}>{t('team.changeRepo')}</Button>
-        {data.allowDiscard === true && <Button title={t('team.resetHint')} onClick={() => { setResetting(true) }}>{t('team.reset')}</Button>}
-        {data.empty !== true && <Button variant="primary" onClick={() => { setCreating(true) }}>{t('team.new')}</Button>}
+      <PageHeader t={t}>
+        <Menu label={<span style={st('twEllipsis')}>{data.team.name.replace(/^[^/]+\//, '')}</span>} title={data.team.url}>
+          {close => (
+            <>
+              <div style={st('twMenuNote')}>{data.refreshedAt === undefined ? data.baseBranch : t('team.repoRead', { branch: data.baseBranch ?? 'main', at: new Date(data.refreshedAt).toLocaleString() })}</div>
+              {/^https?:\/\//.test(web) && <a style={st('twMenuItem')} href={web} target="_blank" rel="noreferrer" onClick={close}>{t('team.openRepo')}</a>}
+              <MenuItem onClick={() => { close(); setChangingRepo(true) }}>{t('team.changeRepo')}</MenuItem>
+              {data.allowDiscard === true && <MenuItem danger title={t('team.resetHint')} onClick={() => { close(); setResetting(true) }}>{t('team.reset')}</MenuItem>}
+            </>
+          )}
+        </Menu>
+        <Action quiet disabled={busy} onClick={() => { void store.refreshTeam() }}><RefreshIcon />{busy ? t('team.refreshing') : t('team.refresh')}</Action>
+        {data.empty !== true && <Action variant="primary" onClick={() => { setCreating(true) }}>{t('team.new')}</Action>}
       </PageHeader>
-      <div style={st('twTabs')} role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'wikis'} style={sx('twTab', tab === 'wikis' && 'twTabActive')} onClick={() => { setTab('wikis') }}>{t('team.tabWikis')}</button>
-        <button type="button" role="tab" aria-selected={tab === 'bundles'} style={sx('twTab', tab === 'bundles' && 'twTabActive')} onClick={() => { setTab('bundles') }}>{t('team.tabBundles')}</button>
+      <Tabs items={[{ id: 'wikis', label: t('team.tabWikis') }, { id: 'bundles', label: t('team.tabBundles') }]} current={tab} onPick={setTab} />
+      <div style={st('twScroll')}>
+        {notices}
+        {resetting && <ResetControl store={store} data={data} t={t} onClose={() => { setResetting(false) }} />}
+        {tab === 'wikis'
+          ? <ProjectsTab store={store} state={state} data={data} rows={rows} t={t} onOpen={open} onCreate={() => { setCreating(true) }} />
+          : <BundlesTab store={store} entries={state.library.entries} t={t} />}
       </div>
-      {resetting && <ResetControl store={store} data={data} t={t} onClose={() => { setResetting(false) }} />}
-      {team.notice !== undefined && <Notice store={store} notice={team.notice} t={t} />}
-      {!data.hasToken && data.team.provider === 'github' && <div style={{ ...st('note'), margin: '8px 22px 0' }}>{t('team.noToken')}</div>}
-      {!data.hasToken && data.team.provider === 'azure-devops' && <div style={{ ...st('note'), margin: '8px 22px 0' }}>{t('team.noTokenAzure')}</div>}
-      {tab === 'wikis'
-        ? <WikisTab store={store} state={state} data={data} t={t} onCreate={() => { setCreating(true) }} />
-        : <BundlesTab store={store} entries={state.library.entries} t={t} />}
       {creating && <NewWikiDialog store={store} data={data} t={t} onClose={() => { setCreating(false) }} />}
     </div>
   )
 }
 
 /**
- * The page header.
- * @param props - repository name, base branch, header actions.
+ * The page header of the project table.
+ * @param props - header actions.
  * @returns the header.
  */
-function PageHeader({ t, repo, branch, children }: { readonly t: T, readonly repo?: string | undefined, readonly branch?: string | undefined, readonly children?: ReactNode }): ReactNode {
+function PageHeader({ t, children }: { readonly t: T, readonly children?: ReactNode }): ReactNode {
   return (
     <div style={st('twHeader')}>
       <h1 style={st('twTitle')}>{t('team.title')}</h1>
-      {repo !== undefined && <span style={st('twRepo')} title={repo}>· {repo}{branch === undefined ? '' : ` (${branch})`}</span>}
       <span style={st('twSpacer')} />
       {children}
     </div>
   )
+}
+
+/**
+ * A button at the page's size. `quiet` has no border.
+ * @param props - as {@link Button}.
+ * @returns the button.
+ */
+function Action({ quiet = false, style, ...rest }: ButtonProps & { readonly quiet?: boolean }): ReactNode {
+  return <Button {...rest} style={{ ...sx('twAction', quiet && 'twActionQuiet'), ...style }} />
+}
+
+/**
+ * A status dot. The words beside it say the same, so it is hidden from screen readers.
+ * @param props - its tone.
+ * @returns the dot.
+ */
+function Dot({ tone }: { readonly tone: Tone }): ReactNode {
+  return <span aria-hidden="true" style={{ ...st('twDot'), background: TONE_COLOR[tone] }} />
+}
+
+const TONE_COLOR: Readonly<Record<Tone, string>> = {
+  ok: 'var(--dsw-alias-state-success-primary)',
+  warn: 'var(--dsw-alias-state-warn-primary)',
+  error: 'var(--dsw-alias-state-error-primary)',
+  idle: 'var(--dsw-alias-label-tertiary)',
+}
+
+/**
+ * A dot and its words.
+ * @param props - tone, text, tooltip.
+ * @returns the status.
+ */
+function Status({ tone, title, children }: { readonly tone: Tone, readonly title?: string | undefined, readonly children: ReactNode }): ReactNode {
+  return <span style={st('twStatus')} title={title}><Dot tone={tone} /><span>{children}</span></span>
+}
+
+/**
+ * How many pages are reviewed, as a bar.
+ * @param props - the counts.
+ * @returns the bar.
+ */
+function ReviewBar({ reviewed, pages, width }: { readonly reviewed: number, readonly pages: number, readonly width: number | string }): ReactNode {
+  return <span aria-hidden="true" style={{ ...st('twBar'), width }}><span style={{ ...st('twBarFill'), width: pages === 0 ? 0 : `${String(Math.round(reviewed / pages * 100))}%` }} /></span>
+}
+
+/** @returns the refresh glyph. */
+function RefreshIcon(): ReactNode {
+  return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 1.5V4.5H10.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+}
+
+/** @returns the chevron of a menu button. */
+function Chevron(): ReactNode {
+  return <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style={{ flex: 'none' }}><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+}
+
+/**
+ * A button that opens a small menu; Escape or a click elsewhere closes it.
+ * @param props - the button's label and style, the items.
+ * @returns the button and its menu.
+ */
+function Menu({ label, title, buttonStyle, align = 'right', children }: { readonly label: ReactNode, readonly title?: string | undefined, readonly buttonStyle?: CSSProperties | undefined, readonly align?: 'left' | 'right', readonly children: (close: () => void) => ReactNode }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const onPointer = (event: PointerEvent): void => { if (box.current?.contains(event.target as Node) !== true) setOpen(false) }
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  return (
+    <div ref={box} style={{ position: 'relative', minWidth: 0 }}>
+      <button type="button" aria-expanded={open} title={title} style={{ ...sx('button', 'twAction', 'twActionQuiet'), maxWidth: '100%', ...buttonStyle }} onClick={() => { setOpen(!open) }}>{label}<Chevron /></button>
+      {open && <div style={{ ...st('twMenu'), [align]: 0 }}>{children(() => { setOpen(false) })}</div>}
+    </div>
+  )
+}
+
+/**
+ * One choice of a {@link Menu}.
+ * @param props - label, click.
+ * @returns the item.
+ */
+function MenuItem({ onClick, children, danger = false, title }: { readonly onClick: () => void, readonly children: ReactNode, readonly danger?: boolean, readonly title?: string | undefined }): ReactNode {
+  const [hover, setHover] = useState(false)
+  return <button type="button" title={title} style={{ ...st('twMenuItem'), ...hover ? { background: 'var(--dsw-alias-interactive-bg-hover)' } : {}, ...danger ? st('buttonDanger') : {} }} onPointerEnter={() => { setHover(true) }} onPointerLeave={() => { setHover(false) }} onClick={onClick}>{children}</button>
+}
+
+/**
+ * One row of tabs.
+ * @param props - the tabs, the current one.
+ * @returns the row.
+ */
+function Tabs<Id extends string>({ items, current, onPick }: { readonly items: readonly { readonly id: Id, readonly label: string }[], readonly current: Id, readonly onPick: (id: Id) => void }): ReactNode {
+  return (
+    <div style={st('twTabs')} role="tablist">
+      {items.map(item => <button key={item.id} type="button" role="tab" aria-selected={item.id === current} style={sx('twTab', item.id === current && 'twTabActive')} onClick={() => { onPick(item.id) }}>{item.label}</button>)}
+    </div>
+  )
+}
+
+/**
+ * A pair of filters, one of them on.
+ * @param props - the filters, the current one.
+ * @returns the buttons.
+ */
+function Filters<Id extends string>({ items, current, onPick }: { readonly items: readonly { readonly id: Id, readonly label: string }[], readonly current: Id, readonly onPick: (id: Id) => void }): ReactNode {
+  return items.map(item => (
+    <button key={item.id} type="button" aria-pressed={item.id === current} style={{ ...sx('button', 'twAction'), ...item.id === current ? { background: 'var(--dsw-alias-interactive-bg-active)' } : {} }} onClick={() => { onPick(item.id) }}>{item.label}</button>
+  ))
+}
+
+/**
+ * A name that opens something.
+ * @param props - the name, click.
+ * @returns the button.
+ */
+function NameButton({ onClick, children, title, style }: { readonly onClick: () => void, readonly children: ReactNode, readonly title?: string | undefined, readonly style?: CSSProperties }): ReactNode {
+  const [hover, setHover] = useState(false)
+  return <button type="button" title={title} style={{ ...st('twName'), ...style, ...hover ? { textDecoration: 'underline' } : {} }} onPointerEnter={() => { setHover(true) }} onPointerLeave={() => { setHover(false) }} onClick={onClick}>{children}</button>
+}
+
+/**
+ * Whether an element is narrower than a width: the page's column shrinks with DSH's sidebars, not with the window.
+ * @param limit - the width in px.
+ * @returns a ref for the element, and the answer.
+ */
+function useNarrow(limit: number): [RefObject<HTMLDivElement>, boolean] {
+  const box = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    if (box.current === null || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver((entries) => { setNarrow((entries[0]?.contentRect.width ?? limit) < limit) })
+    observer.observe(box.current)
+    return () => { observer.disconnect() }
+  }, [limit])
+  return [box, narrow]
 }
 
 /**
@@ -182,68 +357,103 @@ function ConnectForm({ store, t, current, onDone, onCancel }: { readonly store: 
 }
 
 /**
- * Open pull requests that touch a project wiki.
- * @param pulls - all listed pull requests.
- * @param folder - the wiki.
- * @returns its pull requests.
- */
-function pullsOf(pulls: readonly PullView[] | undefined, folder: string): PullView[] {
-  return (pulls ?? []).filter(pull => pull.wikis.includes(folder))
-}
-
-/**
- * The Project wikis tab: list on the left, the selected wiki on the right.
- * @param props - store, state, status.
+ * The Project wikis tab: every project in one table.
+ * @param props - store, state, status, the rows, callbacks.
  * @returns the tab.
  */
-function WikisTab({ store, state, data, t, onCreate }: { readonly store: OkfStore, readonly state: OkfState, readonly data: TeamStatus, readonly t: T, readonly onCreate: () => void }): ReactNode {
-  const [selected, setSelected] = useState<string | undefined>(undefined)
-  const pulls = state.team.pulls.data?.pulls
-  // A wiki being created is not on the base branch yet; its workspace still shows.
-  const pending = data.maintains.filter(record => record.isNew === true && !data.wikis.some(wiki => wiki.folder === record.wiki))
-  // Until the user picks one, show the wiki with work in flight.
-  const current = data.wikis.find(wiki => wiki.folder === selected)
-    ?? data.wikis.find(wiki => wiki.maintainId !== undefined || pullsOf(pulls, wiki.folder).length > 0)
-    ?? data.wikis[0]
+function ProjectsTab({ store, state, data, rows, t, onOpen, onCreate }: { readonly store: OkfStore, readonly state: OkfState, readonly data: TeamStatus, readonly rows: readonly ProjectRow[], readonly t: T, readonly onOpen: (folder: string) => void, readonly onCreate: () => void }): ReactNode {
+  const [filter, setFilter] = useState<'all' | 'attention'>('all')
+  const [query, setQuery] = useState('')
+  const [box, narrow] = useNarrow(700)
   if (data.empty === true) return <EmptyHub store={store} data={data} t={t} />
-  if (data.wikis.length === 0 && pending.length === 0) {
+  if (rows.length === 0) {
     return (
       <div style={st('empty')}>
         <p>{t('team.noWikis', { root: data.team?.root || '/' })}</p>
-        <Button variant="primary" onClick={onCreate}>{t('team.new')}</Button>
+        <Action variant="primary" onClick={onCreate}>{t('team.new')}</Action>
       </div>
     )
   }
+  const attention = rows.filter(needsAttention)
+  const needle = query.trim().toLowerCase()
+  const shown = (filter === 'all' ? rows : attention).filter(row => `${row.name} ${row.folder} ${row.kind === 'wiki' ? `${row.wiki.owner ?? ''} ${row.wiki.summary ?? ''}` : ''}`.toLowerCase().includes(needle))
+  const pulls = state.team.pulls
   return (
-    <div style={st('twBody')}>
-      <div style={st('twList')}>
-        {data.wikis.map((wiki) => {
-          const open = pullsOf(pulls, wiki.folder).length
-          return (
-            <button key={wiki.folder} type="button" style={sx('twCard', current?.folder === wiki.folder && 'twCardActive')} onClick={() => { setSelected(wiki.folder) }}>
-              <div style={st('twCardName')}>
-                <span>{wiki.name}</span>
-                {wiki.maintainId !== undefined && <span style={sx('badge', 'badgeBrand')}>{t('team.beingMaintained')}</span>}
-                {wiki.code?.some(item => item.behind === true) === true && <span style={sx('badge', 'badgeWarn')} title={codeTitle(wiki, t)}>{t('team.codeUpdated')}</span>}
-              </div>
-              <div style={st('twMono')}>{wiki.folder}/{wiki.owner === undefined ? '' : ` · ${wiki.owner}`}</div>
-              {wiki.summary !== undefined && <div style={{ ...st('twMeta'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={wiki.summary}>{wiki.summary}</div>}
-              <div style={st('twMeta')}>
-                {wiki.missing === true ? t('team.missing') : t('team.cardMeta', { pages: wiki.stats.pages, unreviewed: wiki.stats.unreviewed })}
-                {open > 0 && ` · ${t('team.cardPrs', { count: open })}`}
-              </div>
-            </button>
-          )
-        })}
-        {pending.map(record => <PendingCard key={record.id} store={store} record={record} allowDiscard={data.allowDiscard === true} t={t} />)}
+    <div ref={box} style={st('twContent')}>
+      <div style={{ ...st('twToolbar'), marginBottom: 20 }}>
+        <Filters items={[{ id: 'all', label: t('team.filterAll', { count: rows.length }) }, { id: 'attention', label: t('team.filterAttention', { count: attention.length }) }]} current={filter} onPick={setFilter} />
+        <input type="search" style={st('twSearch')} value={query} placeholder={t('team.findProject')} aria-label={t('team.findProject')} onChange={(event) => { setQuery(event.target.value) }} />
       </div>
-      <div style={st('twDetail')}>
-        {current === undefined
-          ? <div style={st('empty')}>{t('team.pickWiki')}</div>
-          : <WikiDetailPane key={current.folder} store={store} state={state} data={data} wiki={current} t={t} />}
-      </div>
+      <PullsProblem pulls={pulls} t={t} />
+      <table style={st('twTable')}>
+        <thead>
+          <tr>
+            <th scope="col" style={{ ...st('twHeadCell'), width: narrow ? '31%' : '42%' }}>{t('team.colProject')}</th>
+            <th scope="col" style={{ ...st('twHeadCell'), width: narrow ? '20%' : '19%' }}>{t('team.statReviewed')}</th>
+            <th scope="col" style={{ ...st('twHeadCell'), width: narrow ? '22%' : '17%' }}>{t('team.colCode')}</th>
+            <th scope="col" style={{ ...st('twHeadCell'), width: narrow ? '27%' : '22%' }}>{t('team.colPull')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map(row => <ProjectTableRow key={row.folder} row={row} narrow={narrow} known={pulls.data !== undefined && pulls.data.note === undefined} t={t} onOpen={() => { onOpen(row.folder) }} />)}
+        </tbody>
+      </table>
+      {shown.length === 0 && <div style={st('empty')}>{needle === '' ? t('team.noAttention') : t('team.noMatch')}</div>}
     </div>
   )
+}
+
+/**
+ * One project in the table.
+ * @param props - the project, whether the pull requests could be read.
+ * @returns the row.
+ */
+function ProjectTableRow({ row, narrow, known, t, onOpen }: { readonly row: ProjectRow, readonly narrow: boolean, readonly known: boolean, readonly t: T, readonly onOpen: () => void }): ReactNode {
+  const wiki = row.kind === 'wiki' ? row.wiki : undefined
+  const about = wiki === undefined ? row.folder : [wiki.summary, wiki.owner].filter(Boolean).join(' · ') || `${wiki.folder}/`
+  const code = wiki === undefined ? undefined : worstCode(wiki)
+  const pull = worstPull(row.pulls)
+  return (
+    <tr>
+      <th scope="row" style={st('twCell')}>
+        <NameButton onClick={onOpen}>{row.name}</NameButton>
+        {!narrow && <div style={{ ...st('secondary'), ...st('twEllipsis') }} title={about}>{about}</div>}
+      </th>
+      <td style={st('twCell')}>
+        {wiki === undefined
+          ? <span style={st('secondary')}>{t('team.pendingWiki')}</span>
+          : wiki.missing === true
+            ? <Status tone="warn" title={t('team.missing')}>{t('team.missingShort')}</Status>
+            : <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px' }}><span>{t('team.reviewedOf', { reviewed: wiki.stats.reviewed, pages: wiki.stats.pages })}</span><ReviewBar reviewed={wiki.stats.reviewed} pages={wiki.stats.pages} width={72} /></span>}
+      </td>
+      <td style={st('twCell')}>{wiki === undefined || code === undefined ? <span style={st('secondary')}>{wiki === undefined ? '–' : t('team.codeNone')}</span> : <Status tone={CODE_TONE[code]} title={codeTitle(wiki, t)}>{t(CODE_TEXT[code])}</Status>}</td>
+      <td style={st('twCell')}>
+        {pull !== undefined
+          ? <Status tone={PULL_TONE[pullStanding(pull)]} title={pull.title}>{t(PULL_SHORT[pullStanding(pull)], { number: pull.number })}{row.pulls.length > 1 ? ` +${String(row.pulls.length - 1)}` : ''}</Status>
+          : row.record?.pr !== undefined
+            ? <Status tone="idle">{t('team.prNumber', { number: row.record.pr.number })}</Status>
+            : row.kind === 'pending'
+              ? <Status tone="warn">{t('team.pendingNoPr')}</Status>
+              : <Status tone="idle">{known ? t('team.pullNone') : t('team.pullUnknown')}</Status>}
+      </td>
+    </tr>
+  )
+}
+
+const CODE_TEXT: Readonly<Record<CodeStanding, OkfKey>> = { same: 'team.codeSame', changed: 'team.codeUpdated', unread: 'team.repoUnread', unknown: 'team.codeUnknown', pending: 'team.repoPending' }
+const PULL_SHORT: Readonly<Record<PullStanding, OkfKey>> = { failed: 'team.pullFailedShort', person: 'team.pullPersonShort', auto: 'team.pullAutoShort' }
+
+/**
+ * Why the pull requests are missing or incomplete, if they are.
+ * @param props - the host's answer.
+ * @returns the line, or nothing.
+ */
+function PullsProblem({ pulls, t }: { readonly pulls: OkfState['team']['pulls'], readonly t: T }): ReactNode {
+  const note = pulls.data?.note
+  if (pulls.status === 'failed') return <div style={{ ...st('error'), margin: '0 0 16px' }}>{pulls.error}</div>
+  if (note === 'not-github') return <div style={{ ...st('secondary'), marginBottom: 16 }}>{t('team.pullsNotGithub')}</div>
+  if (note?.startsWith('fetch-failed') === true) return <div style={{ ...st('secondary'), marginBottom: 16 }}>{t('team.pullsFetchFailed')}</div>
+  return null
 }
 
 /**
@@ -296,7 +506,7 @@ function ResetControl({ store, data, t, onClose }: { readonly store: OkfStore, r
     })
   }
   return (
-    <div style={{ ...st('note'), display: 'flex', flexDirection: 'column', gap: 6, margin: '8px 22px 0' }}>
+    <div style={{ ...st('note'), display: 'flex', flexDirection: 'column', gap: 6, margin: '12px 32px 0' }}>
       <div>{t('team.resetExplain')}</div>
       {rounds > 0 && <div>{t('team.resetRounds', { count: rounds, pulls })}</div>}
       {pulls > 0 && (
@@ -350,7 +560,7 @@ function DiscardControl({ store, folder, t }: { readonly store: OkfStore, readon
       else setError((failure as Error).message)
     })
   }
-  if (!open) return <Button style={{ minHeight: 24 }} title={t('team.discardHint')} onClick={() => { setOpen(true); setTyped(''); setUnsaved(undefined); setError(undefined) }}>{t('team.discard')}</Button>
+  if (!open) return <Action variant="danger" title={t('team.discardHint')} onClick={() => { setOpen(true); setTyped(''); setUnsaved(undefined); setError(undefined) }}>{t('team.discard')}</Action>
   return (
     <div style={{ ...st('note'), display: 'flex', flexDirection: 'column', gap: 6, flexBasis: '100%' }}>
       <div>{t('team.discardConfirm', { folder })}</div>
@@ -367,72 +577,50 @@ function DiscardControl({ store, folder, t }: { readonly store: OkfStore, readon
   )
 }
 
-/**
- * A new project wiki not on the base branch yet: its workspace, and its
- * pull request once opened (else the Open pull request button).
- * @param props - store, the workspace record.
- * @returns the card.
- */
-function PendingCard({ store, record, allowDiscard, t }: { readonly store: OkfStore, readonly record: MaintainRecord, readonly allowDiscard: boolean, readonly t: T }): ReactNode {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const open = (): void => {
-    setBusy(true)
-    setError(undefined)
-    store.maintainWiki(record.wiki).then((outcome) => {
-      setBusy(false)
-      if (!outcome.opened) setError(manualText(outcome, t))
-    }, (failure: unknown) => {
-      setBusy(false)
-      setError((failure as Error).message)
-    })
-  }
-  return (
-    <div style={{ ...st('twCard'), cursor: 'default' }}>
-      <div style={st('twCardName')}><span>{record.wikiName}</span><span style={sx('badge', 'badgeWarn')}>{t('team.pendingWiki')}</span></div>
-      <div style={st('twMono')}>{record.wiki}</div>
-      <div style={st('twMeta')}>{record.pr === undefined ? t('team.pendingNoPr') : <a style={st('twLink')} href={record.pr.url} target="_blank" rel="noreferrer">{t('team.prNumber', { number: record.pr.number })}</a>}</div>
-      <div style={{ ...st('row'), marginTop: 6 }}>
-        {record.pr === undefined && <Button variant="primary" style={{ minHeight: 24 }} title={t('team.pendingOpenPrHint')} onClick={() => { store.openPrDialog(record.id) }}>{t('team.openPr')}</Button>}
-        <Button style={{ minHeight: 24 }} disabled={busy} title={t('team.maintainHint')} onClick={open}>{busy ? t('team.opening') : t('team.maintainOpen')}</Button>
-        {allowDiscard && <DiscardControl store={store} folder={record.wiki} t={t} />}
-      </div>
-      {error !== undefined && <div style={{ ...st('error'), marginTop: 6 }}>{error}</div>}
-    </div>
-  )
+/** One line of a project's to-do list. */
+interface Todo {
+  readonly id: string
+  readonly tone: Tone
+  readonly title: string
+  readonly detail: string
+  readonly action: ReactNode
 }
 
+type ProjectTab = 'overview' | 'pages' | 'pulls' | 'settings'
+
 /**
- * One project wiki: actions, counts, and its pull requests and pages.
- * @param props - store, state, the wiki.
- * @returns the pane.
+ * One project: what to do next, its pages, pull requests and settings.
+ * @param props - store, state, the project, all projects (to switch), the page's notices.
+ * @returns the page.
  */
-function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfStore, readonly state: OkfState, readonly data: TeamStatus, readonly wiki: ProjectWiki, readonly t: T }): ReactNode {
-  const [tab, setTab] = useState<'pulls' | 'pages' | 'review'>('pulls')
+function ProjectPage({ store, state, data, row, rows, notices, onOpen, t }: { readonly store: OkfStore, readonly state: OkfState, readonly data: TeamStatus, readonly row: ProjectRow, readonly rows: readonly ProjectRow[], readonly notices: ReactNode, readonly onOpen: (folder: string | undefined) => void, readonly t: T }): ReactNode {
+  const wiki = row.kind === 'wiki' ? row.wiki : undefined
+  const record = row.record
+  const [tab, setTab] = useState<ProjectTab>('overview')
   const [busy, setBusy] = useState<'maintain' | 'preview' | 'publish' | 'sync' | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [editingRepos, setEditingRepos] = useState(false)
-  const detail = state.team.wikis[wiki.folder]
+  const detail = state.team.wikis[row.folder]
+  const readable = wiki !== undefined && wiki.missing !== true
   useEffect(() => {
-    if (detail === undefined || detail.status === 'idle') void store.loadWiki(wiki.folder)
-  }, [store, wiki.folder, detail])
-  const pulls = pullsOf(state.team.pulls.data?.pulls, wiki.folder)
-  const record = data.maintains.find(candidate => candidate.id === wiki.maintainId)
+    if (readable && (detail === undefined || detail.status === 'idle')) void store.loadWiki(row.folder)
+  }, [store, row.folder, readable, detail])
+  const fail = (failure: unknown): void => {
+    setBusy(undefined)
+    setError((failure as Error).message)
+  }
   const maintain = (): void => {
     setBusy('maintain')
     setError(undefined)
-    store.maintainWiki(wiki.folder).then((outcome) => {
+    store.maintainWiki(row.folder).then((outcome) => {
       setBusy(undefined)
       if (!outcome.opened) setError(manualText(outcome, t))
-    }, (failure: unknown) => {
-      setBusy(undefined)
-      setError((failure as Error).message)
-    })
+    }, fail)
   }
   const syncCode = (): void => {
     setBusy('sync')
     setError(undefined)
-    store.syncWiki(wiki.folder).then((outcome) => {
+    store.syncWiki(row.folder).then((outcome) => {
       setBusy(undefined)
       if ('upToDate' in outcome) {
         store.setNotice({ kind: 'ok', text: upToDateText(outcome.repos, t) })
@@ -445,15 +633,12 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
           : sync.fallback === true ? t('team.syncFallback') : syncedText(sync, t)
       const notice = initText(outcome, t)
       store.setNotice({ kind: notice?.kind ?? 'ok', text: [lead, notice?.text].filter(part => part !== undefined && part !== '').join('\n') })
-    }, (failure: unknown) => {
-      setBusy(undefined)
-      setError((failure as Error).message)
-    })
+    }, fail)
   }
   const publish = (): void => {
     setBusy('publish')
     setError(undefined)
-    store.publishWiki(wiki.folder).then((answer) => {
+    store.publishWiki(row.folder).then((answer) => {
       setBusy(undefined)
       const skipped = answer.skipped.length === 0 ? '' : ` ${t('team.publishSkipped', { count: answer.skipped.length })}`
       if (answer.prError !== undefined) {
@@ -465,104 +650,298 @@ function WikiDetailPane({ store, state, data, wiki, t }: { readonly store: OkfSt
       } else {
         store.setNotice({ kind: 'ok', text: `${t('team.publishPushed', { pages: answer.pages, dir: answer.dir, branch: answer.record.branch })}${skipped}${answer.pr?.notes.length ? `\n${answer.pr.notes.join('\n')}` : ''}` })
       }
-    }, (failure: unknown) => {
-      setBusy(undefined)
-      setError((failure as Error).message)
-    })
+    }, fail)
   }
-  const preview = (): void => {
+  const preview = (page?: string): void => {
     setBusy('preview')
     setError(undefined)
-    store.previewWiki(wiki.folder).then(() => { setBusy(undefined) }, (failure: unknown) => {
+    store.previewWiki(row.folder).then(() => {
       setBusy(undefined)
-      setError((failure as Error).message)
-    })
+      if (page !== undefined) store.openPage(page)
+    }, fail)
   }
-  const repos = wiki.roundRepos ?? wiki.repos ?? []
+  const repos = wiki === undefined ? [] : reposOf(wiki)
   const reposSaved = (answer: ReposAnswer, read: boolean): void => {
     setEditingRepos(false)
     store.setNotice({ kind: 'ok', text: t('team.reposSaved', { branch: answer.record.branch }) })
     if (read) syncCode()
   }
-  const pages = detail?.data?.pages ?? []
-  const needsReview = pages.filter(page => page.review === 'unreviewed' || page.overdue)
+  const pages = detail?.data?.pages
+  const review = pages === undefined ? Math.max(wiki?.stats.unreviewed ?? 0, wiki?.stats.overdue ?? 0) : pages.filter(needsReview).length
+  const syncButton = <Action disabled={busy !== undefined || !readable || repos.length === 0} title={wiki === undefined ? undefined : repos.length === 0 ? t('team.initNoRepo') : codeTitle(wiki, t)} onClick={syncCode}>{busy === 'sync' ? t('team.syncing') : t('team.sync')}</Action>
+  const editLabel = busy === 'maintain' ? t('team.opening') : record === undefined ? t('team.maintain') : t('team.maintainOpen')
+  const host = data.team?.provider === 'azure-devops' ? 'Azure DevOps' : 'GitHub'
+
+  const behind = wiki === undefined ? [] : repos.filter(repo => ['changed', 'unread'].includes(codeStanding(wiki, repo)))
+  const todos: Todo[] = [
+    ...row.kind === 'pending' && row.record.pr === undefined
+      ? [{ id: 'first-pr', tone: 'warn' as const, title: t('team.todoFirstPr'), detail: t('team.todoFirstPrDetail'), action: <Action title={t('team.pendingOpenPrHint')} onClick={() => { store.openPrDialog(row.record.id) }}>{t('team.openPr')}</Action> }]
+      : [],
+    ...wiki?.missing === true ? [{ id: 'missing', tone: 'warn' as const, title: t('team.missingShort'), detail: t('team.missing'), action: null }] : [],
+    ...row.pulls.filter(pull => pullStanding(pull) !== 'auto').map((pull): Todo => {
+      const failed = pullStanding(pull) === 'failed'
+      return {
+        id: `pr-${String(pull.number)}`,
+        tone: PULL_TONE[pullStanding(pull)],
+        title: `#${String(pull.number)} ${pull.title}`,
+        detail: [pullText(pull, t), ...pull.eligible ? [] : pull.reasons.slice(0, 2)].join(' · '),
+        action: failed && pull.maintainId !== undefined
+          ? <Action disabled={busy !== undefined} onClick={maintain}>{t('team.fixInSession')}</Action>
+          : <LinkAction href={pull.url}>{t('team.reviewOn', { host })}</LinkAction>,
+      }
+    }),
+    // One button reads every repository, so the repositories share a line.
+    ...behind.length > 0 && wiki !== undefined
+      ? [{
+          id: 'code',
+          tone: 'warn' as const,
+          title: behind.every(repo => codeStanding(wiki, repo) === 'unread') ? t('team.todoUnread', { repos: behind.map(repoLabel).join(', ') }) : t('team.todoCode', { repos: behind.map(repoLabel).join(', ') }),
+          detail: behind.length === 1 ? commitText(wiki, behind[0] ?? '', t) : t('team.todoCodeMany'),
+          action: syncButton,
+        }]
+      : [],
+    ...readable && review > 0
+      ? [{ id: 'review', tone: 'idle' as const, title: t('team.todoReview', { count: review }), detail: reviewText(wiki.stats, t), action: <Action onClick={() => { setTab('pages') }}>{t('team.reviewPages')}</Action> }]
+      : [],
+  ]
+  const tabs: { id: ProjectTab, label: string }[] = [
+    { id: 'overview', label: t('team.tabOverview') },
+    ...readable ? [{ id: 'pages' as const, label: t('team.tabPages', { count: wiki.stats.pages }) }] : [],
+    { id: 'pulls', label: t('team.tabPulls', { count: row.pulls.length }) },
+    ...wiki !== undefined || data.allowDiscard === true ? [{ id: 'settings' as const, label: t('team.tabSettings') }] : [],
+  ]
   return (
-    <div>
-      <div style={st('twDetailHead')}>
-        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-          <h2 style={st('twDetailName')}>{wiki.name}</h2>
-          <div style={st('twMono')}>{wiki.folder}/</div>
-          {wiki.summary !== undefined && <div style={{ ...st('twMeta'), marginTop: 4 }}>{wiki.summary}</div>}
-          <div style={{ ...st('note'), marginTop: 4 }}>
-            {wiki.owner !== undefined && <span>{t('team.owner', { owner: wiki.owner })} · </span>}
-            {wiki.published === undefined
-              ? <span>{t('team.notPublished')}</span>
-              : <span title={wiki.published.path}>{wiki.published.updated === undefined ? t('team.published') : t('team.publishedAt', { at: wiki.published.updated })}</span>}
-            {!wiki.registered && <span> · {t('team.notRegistered')}</span>}
+    <>
+      <div style={{ padding: '14px 32px 0' }}>
+        <Action quiet style={{ marginLeft: -12, color: 'var(--dsw-alias-label-secondary)' }} onClick={() => { onOpen(undefined) }}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+          {t('team.allProjects')}
+        </Action>
+        <div style={st('twDetailHead')}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            <h1 style={st('twDetailName')}>
+              <Menu align="left" title={t('team.switchProject')} buttonStyle={st('twProjectMenu')} label={<span style={st('twEllipsis')}>{row.name}</span>}>
+                {close => rows.map(item => <MenuItem key={item.folder} onClick={() => { close(); onOpen(item.folder) }}><span style={st('twEllipsis')}>{item.name}</span><Dot tone={needsAttention(item) ? 'warn' : 'ok'} /></MenuItem>)}
+              </Menu>
+            </h1>
+            <div style={{ ...st('secondary'), marginTop: 3, overflowWrap: 'anywhere' }}>
+              {[wiki?.summary, wiki?.owner === undefined ? undefined : t('team.owner', { owner: wiki.owner }), wiki === undefined ? t('team.pendingWiki') : undefined, wiki?.registered === false ? t('team.notRegistered') : undefined].filter(Boolean).join(' · ') || `${row.folder}/`}
+            </div>
           </div>
-          <div style={{ ...st('note'), marginTop: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <span>{t('team.codeRepos')}</span>
-            {repos.length === 0 && <span>{t('team.noRepos')}</span>}
-            {repos.map(repo => <RepoLink key={repo} repo={repo} wiki={wiki} t={t} />)}
-            <Button style={{ minHeight: 22 }} disabled={busy !== undefined || wiki.missing === true} title={t('team.editReposHint')} onClick={() => { setEditingRepos(true) }}>{repos.length === 0 ? t('team.addRepo') : t('team.editRepos')}</Button>
-          </div>
-          {record !== undefined && (
-            <div style={{ ...st('note'), marginTop: 4 }}>
-              {t('team.maintaining', { branch: record.branch })}
-              {record.pr !== undefined && <> · <a style={st('twLink')} href={record.pr.url} target="_blank" rel="noreferrer">{t('team.prNumber', { number: record.pr.number })}</a></>}
+          {wiki !== undefined && <Action disabled={busy !== undefined || !readable} title={t('team.previewHint')} onClick={() => { preview() }}>{busy === 'preview' ? t('preview.loading') : t('team.preview')}</Action>}
+          <Action variant="primary" disabled={busy !== undefined || wiki?.missing === true} title={t('team.maintainHint')} onClick={maintain}>{editLabel}</Action>
+        </div>
+      </div>
+      <Tabs items={tabs} current={tab} onPick={setTab} />
+      <div style={st('twScroll')}>
+        {notices}
+        {error !== undefined && <div style={{ ...st('error'), margin: '12px 32px 0' }}>{error}</div>}
+        <div style={st('twContent')}>
+          {tab === 'overview' && <Overview wiki={wiki} record={record} repos={repos} todos={todos} ready={state.team.pulls.data !== undefined && state.team.pulls.data.note === undefined} t={t} />}
+          {tab === 'pages' && wiki !== undefined && (
+            detail?.status === 'failed' ? <div style={st('error')}>{detail.error}</div>
+              : pages === undefined ? <div style={st('empty')}>{t('preview.loading')}</div>
+                : <PageList pages={pages} t={t} onRead={preview} onMark={paths => store.reviewPages(row.folder, paths).then((answer) => { store.setNotice(reviewNotice(answer, t)) })} />
+          )}
+          {tab === 'pulls' && <PullList state={state} pulls={row.pulls} host={host} busy={busy !== undefined} onSession={maintain} t={t} />}
+          {tab === 'settings' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 760 }}>
+              {wiki !== undefined && (
+                <section>
+                  <h2 style={st('twSection')}>{t('team.codeRepos')}</h2>
+                  <div style={{ ...st('secondary'), margin: '2px 0 6px' }}>{t('team.codeReposHint')}</div>
+                  {repos.map(repo => (
+                    <div key={repo} style={st('twRow')}>
+                      <div style={st('twRowMain')}>
+                        <RepoLink repo={repo} />
+                        <div style={st('secondary')}>{commitText(wiki, repo, t)}</div>
+                      </div>
+                    </div>
+                  ))}
+                  <div style={{ ...st('twToolbar'), marginTop: 12 }}>
+                    <Action disabled={busy !== undefined || !readable} title={t('team.editReposHint')} onClick={() => { setEditingRepos(true) }}>{repos.length === 0 ? t('team.addRepo') : t('team.editRepos')}</Action>
+                    {repos.length > 0 && syncButton}
+                  </div>
+                </section>
+              )}
+              {wiki !== undefined && (
+                <Setting title={t('team.publishedCopy')} text={`${publishedText(wiki, t)} · ${t('team.publishNote')}`}>
+                  <Action disabled={busy !== undefined || !readable} title={t('team.publishHint')} onClick={publish}>{busy === 'publish' ? t('team.publishing') : t('team.publish')}</Action>
+                </Setting>
+              )}
+              {wiki !== undefined && data.team !== undefined && <Pointer hub={data.team.url} wiki={wiki} t={t} />}
+              {data.allowDiscard === true && record !== undefined && (
+                <Setting title={t('team.localWorkspace')} text={t('team.maintaining', { branch: record.branch })}>
+                  <DiscardControl store={store} folder={row.folder} t={t} />
+                </Setting>
+              )}
             </div>
           )}
         </div>
-        <div style={st('row')}>
-          <Button variant="primary" disabled={busy !== undefined || wiki.missing === true} title={t('team.maintainHint')} onClick={maintain}>
-            {busy === 'maintain' ? t('team.opening') : record === undefined ? t('team.maintain') : t('team.maintainOpen')}
-          </Button>
-          <Button disabled={busy !== undefined || wiki.missing === true || repos.length === 0} title={repos.length === 0 ? t('team.initNoRepo') : codeTitle(wiki, t)} onClick={syncCode}>{busy === 'sync' ? t('team.syncing') : t('team.sync')}</Button>
-          <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.publishHint')} onClick={publish}>{busy === 'publish' ? t('team.publishing') : t('team.publish')}</Button>
-          <Button disabled={busy !== undefined || wiki.missing === true} title={t('team.previewHint')} onClick={preview}>{busy === 'preview' ? t('preview.loading') : t('team.preview')}</Button>
-          {data.allowDiscard === true && record !== undefined && <DiscardControl store={store} folder={wiki.folder} t={t} />}
+      </div>
+      {editingRepos && wiki !== undefined && <ReposDialog store={store} wiki={wiki} repos={repos} t={t} onClose={() => { setEditingRepos(false) }} onSaved={reposSaved} />}
+    </>
+  )
+}
+
+/**
+ * A project's first tab: what to do next, how far the open round is, and where the wiki stands.
+ * @param props - the project, its to-do list, whether the pull requests are in.
+ * @returns the tab.
+ */
+function Overview({ wiki, record, repos, todos, ready, t }: { readonly wiki: ProjectWiki | undefined, readonly record: MaintainRecord | undefined, readonly repos: readonly string[], readonly todos: readonly Todo[], readonly ready: boolean, readonly t: T }): ReactNode {
+  const at = record?.pr === undefined ? 0 : 2
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '32px 44px' }}>
+      <div style={{ flex: '999 1 420px', minWidth: 0 }}>
+        <h2 style={st('twSection')}>{todos.length > 0 ? t('team.todo') : t('team.todoNone')}</h2>
+        {todos.length === 0 && wiki !== undefined && <div style={{ ...st('secondary'), marginTop: 6 }}>{ready ? t('team.todoNoneDetail') : t('team.todoNoPulls')}</div>}
+        {todos.map(todo => (
+          <div key={todo.id} style={{ ...st('twRow'), alignItems: 'center', padding: '14px 0' }}>
+            <span style={{ alignSelf: 'flex-start', marginTop: 1 }}><Dot tone={todo.tone} /></span>
+            <div style={st('twRowMain')}>
+              <div>{todo.title}</div>
+              <div style={st('secondary')}>{todo.detail}</div>
+            </div>
+            {todo.action}
+          </div>
+        ))}
+        {record !== undefined && (
+          <>
+            <h2 style={{ ...st('twSection'), margin: '30px 0 12px' }}>{t('team.round')}</h2>
+            <ol style={st('twStepRow')}>
+              {(['team.stepEdit', 'team.openPr', 'team.stepReview', 'team.stepMerged'] as const).map((key, index) => (
+                <li key={key} aria-current={index === at ? 'step' : undefined} style={{ ...st('twStep'), ...index <= at ? { borderTopColor: 'var(--dsw-alias-brand-primary)' } : {}, ...index === at ? { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } : {} }}>{t(key)}</li>
+              ))}
+            </ol>
+            <div style={{ ...st('secondary'), marginTop: 10, overflowWrap: 'anywhere' }}>
+              {record.pr === undefined
+                ? t('team.roundNoPr', { branch: record.branch })
+                : <><a style={st('twLink')} href={record.pr.url} target="_blank" rel="noreferrer">{t('team.prNumber', { number: record.pr.number })}</a> {t('team.roundPr', { branch: record.branch })}</>}
+            </div>
+          </>
+        )}
+      </div>
+      {wiki !== undefined && wiki.missing !== true && (
+        <div style={{ flex: '1 1 250px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 24 }}>
+          <section>
+            <h2 style={{ ...st('twSection'), marginBottom: 8 }}>{t('team.statReviewed')}</h2>
+            <ReviewBar reviewed={wiki.stats.reviewed} pages={wiki.stats.pages} width="100%" />
+            <div style={{ ...st('secondary'), marginTop: 8 }}>{t('team.reviewedPages', { reviewed: wiki.stats.reviewed, pages: wiki.stats.pages })}</div>
+          </section>
+          <section>
+            <h2 style={{ ...st('twSection'), marginBottom: 4 }}>{t('team.colCode')}</h2>
+            {repos.length === 0 && <div style={st('secondary')}>{t('team.codeNone')}</div>}
+            {repos.map((repo) => {
+              const standing = codeStanding(wiki, repo)
+              return (
+                <div key={repo} style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '4px 0' }} title={commitText(wiki, repo, t)}>
+                  <Dot tone={CODE_TONE[standing]} />
+                  <span style={{ ...st('twEllipsis'), flex: 1 }}><RepoLink repo={repo} /></span>
+                  <span style={st('secondary')}>{t(CODE_TEXT[standing])}</span>
+                </div>
+              )
+            })}
+          </section>
+          <section>
+            <h2 style={{ ...st('twSection'), marginBottom: 4 }}>{t('team.publishedCopy')}</h2>
+            <div style={st('secondary')} title={wiki.published?.path}>{publishedText(wiki, t)}</div>
+          </section>
         </div>
-      </div>
-      {error !== undefined && <div style={{ ...st('error'), marginBottom: 12 }}>{error}</div>}
-      <div style={st('twStats')}>
-        <Stat label={t('team.statPages')} value={wiki.stats.pages} />
-        <Stat label={t('team.statReviewed')} value={wiki.stats.reviewed} />
-        <Stat label={t('team.statUnreviewed')} value={wiki.stats.unreviewed} />
-        <Stat label={t('team.statOverdue')} value={wiki.stats.overdue} />
-      </div>
-      <div style={{ ...st('twTabs'), padding: 0, marginBottom: 6 }} role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'pulls'} style={sx('twTab', tab === 'pulls' && 'twTabActive')} onClick={() => { setTab('pulls') }}>{t('team.tabPulls', { count: pulls.length })}</button>
-        <button type="button" role="tab" aria-selected={tab === 'pages'} style={sx('twTab', tab === 'pages' && 'twTabActive')} onClick={() => { setTab('pages') }}>{t('team.tabPages', { count: pages.length })}</button>
-        <button type="button" role="tab" aria-selected={tab === 'review'} style={sx('twTab', tab === 'review' && 'twTabActive')} onClick={() => { setTab('review') }}>{t('team.tabReview', { count: needsReview.length })}</button>
-      </div>
-      {tab === 'pulls' && <PullList store={store} state={state} pulls={pulls} folder={wiki.folder} t={t} />}
-      {tab !== 'pulls' && detail?.status === 'failed' && <div style={st('error')}>{detail.error}</div>}
-      {tab !== 'pulls' && detail?.data === undefined && detail?.status !== 'failed' && <div style={st('empty')}>{t('preview.loading')}</div>}
-      {tab === 'pages' && detail?.data !== undefined && <PageList pages={pages} t={t} empty={t('team.noPages')} />}
-      {tab === 'review' && detail?.data !== undefined && <PageList pages={needsReview} t={t} empty={t('team.noReview')} onMark={paths => store.reviewPages(wiki.folder, paths).then((answer) => { store.setNotice(reviewNotice(answer, t)) })} />}
-      {data.team !== undefined && <Pointer hub={data.team.url} wiki={wiki} t={t} />}
-      {editingRepos && <ReposDialog store={store} wiki={wiki} repos={repos} t={t} onClose={() => { setEditingRepos(false) }} onSaved={reposSaved} />}
+      )}
     </div>
   )
 }
 
 /**
- * One of a project's code repositories: its short name, and whether the wiki is behind it.
- * @param props - the repository, its project.
+ * One setting: what it is, and its button.
+ * @param props - title, text, the button.
+ * @returns the section.
+ */
+function Setting({ title, text, children }: { readonly title: string, readonly text: string, readonly children: ReactNode }): ReactNode {
+  return (
+    <section style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 16px' }}>
+      <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+        <h2 style={st('twSection')}>{title}</h2>
+        <div style={{ ...st('secondary'), marginTop: 2, overflowWrap: 'anywhere' }}>{text}</div>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/**
+ * A link that looks like the page's buttons.
+ * @param props - address, label.
+ * @returns the link.
+ */
+function LinkAction({ href, children }: { readonly href: string, readonly children: ReactNode }): ReactNode {
+  return <a style={{ ...sx('button', 'twAction'), textDecoration: 'none' }} href={href} target="_blank" rel="noreferrer">{children}</a>
+}
+
+/**
+ * Whether and when the wiki was published.
+ * @param wiki - the project wiki.
+ * @param t - translate.
+ * @returns the text.
+ */
+function publishedText(wiki: ProjectWiki, t: T): string {
+  if (wiki.published === undefined) return t('team.notPublished')
+  return wiki.published.updated === undefined ? t('team.published') : t('team.publishedAt', { at: wiki.published.updated })
+}
+
+/**
+ * The commit the wiki reflects and the one the code is at.
+ * @param wiki - the project wiki.
+ * @param repo - one of its repositories.
+ * @param t - translate.
+ * @returns the text.
+ */
+function commitText(wiki: ProjectWiki, repo: string, t: T): string {
+  const standing = codeStanding(wiki, repo)
+  if (standing === 'pending') return t('team.repoPendingHint')
+  const code = wiki.code?.find(item => item.repo === repo)
+  const recorded = code?.recorded === undefined ? t('team.codeNotRecorded') : t('team.codeRecorded', { commit: code.recorded.slice(0, 10) })
+  if (code?.error !== undefined) return `${recorded} · ${t('team.codeCheckFailed', { reason: code.error })}`
+  return standing === 'changed' && code?.head !== undefined ? `${recorded} · ${t('team.codeAt', { commit: code.head.slice(0, 10) })}` : recorded
+}
+
+/**
+ * How many pages are unreviewed and overdue.
+ * @param stats - the counts.
+ * @param t - translate.
+ * @returns the text, without the zeros.
+ */
+function reviewText(stats: ProjectWiki['stats'], t: T): string {
+  return [
+    stats.unreviewed > 0 ? t('team.countUnreviewed', { count: stats.unreviewed }) : '',
+    stats.overdue > 0 ? t('team.countOverdue', { count: stats.overdue }) : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/**
+ * What a pull request waits for, in words.
+ * @param pull - the pull request.
+ * @param t - translate.
+ * @returns the text.
+ */
+function pullText(pull: PullView, t: T): string {
+  const standing = pullStanding(pull)
+  if (standing === 'failed') return t('team.checksFailed')
+  if (standing === 'person') return t('team.needsHuman')
+  return pull.checks === 'pending' ? t('team.eligibleRunning') : t('team.eligible')
+}
+
+/**
+ * One of a project's code repositories, by its short name.
+ * @param props - the repository.
  * @returns the link (plain text when it is not a web URL).
  */
-function RepoLink({ repo, wiki, t }: { readonly repo: string, readonly wiki: ProjectWiki, readonly t: T }): ReactNode {
+function RepoLink({ repo }: { readonly repo: string }): ReactNode {
   const web = webUrl(repo)
-  const code = wiki.code?.find(item => item.repo === repo)
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      {/^https?:\/\//.test(web)
-        ? <a style={st('twLink')} href={web} target="_blank" rel="noreferrer" title={repo}>{repoLabel(repo)}</a>
-        : <span title={repo}>{repo}</span>}
-      {wiki.repos?.includes(repo) !== true && <span style={sx('badge', 'badgeBrand')} title={t('team.repoPendingHint')}>{t('team.repoPending')}</span>}
-      {code?.behind === true && <span style={sx('badge', 'badgeWarn')}>{code.recorded === undefined ? t('team.repoUnread') : t('team.codeUpdated')}</span>}
-    </span>
-  )
+  return /^https?:\/\//.test(web)
+    ? <a style={{ ...st('twLink'), color: 'inherit' }} href={web} target="_blank" rel="noreferrer" title={repo}>{repoLabel(repo)}</a>
+    : <span title={repo}>{repo}</span>
 }
 
 /**
@@ -704,12 +1083,15 @@ function Pointer({ hub, wiki, t }: { readonly hub: string, readonly wiki: Projec
     void navigator.clipboard?.writeText(text).then(() => { setCopied(true) }, () => { setCopied(false) })
   }
   return (
-    <details style={{ marginTop: 18 }}>
-      <summary style={{ cursor: 'pointer', fontWeight: 500 }}>{t('team.pointerTitle')}</summary>
-      <p style={st('note')}>{t('team.pointerHint')}</p>
-      <pre style={{ ...st('mdPre'), whiteSpace: 'pre-wrap', marginTop: 6 }}>{text}</pre>
-      <Button onClick={copy}>{copied ? t('team.copied') : t('team.copy')}</Button>
-    </details>
+    <div>
+      <Setting title={t('team.pointerTitle')} text={t('team.pointerHint')}>
+        <Action onClick={copy}>{copied ? t('team.copied') : t('team.copy')}</Action>
+      </Setting>
+      <details style={{ marginTop: 6 }}>
+        <summary style={{ ...st('secondary'), cursor: 'pointer' }}>{t('team.pointerShow')}</summary>
+        <pre style={{ ...st('mdPre'), whiteSpace: 'pre-wrap', marginTop: 6 }}>{text}</pre>
+      </details>
+    </div>
   )
 }
 
@@ -815,68 +1197,30 @@ function manualText(outcome: OpenOutcome, t: T): string {
 }
 
 /**
- * One count tile.
- * @param props - label and value.
- * @returns the tile.
- */
-function Stat({ label, value }: { readonly label: string, readonly value: number }): ReactNode {
-  return (
-    <div style={st('twStat')}>
-      <div style={st('twStatValue')}>{value}</div>
-      <div style={st('twStatLabel')}>{label}</div>
-    </div>
-  )
-}
-
-/**
  * The pull requests of a wiki.
- * @param props - store, state, the list.
+ * @param props - state, the list, the git host's name, and opening the round's session.
  * @returns the list.
  */
-function PullList({ store, state, pulls, folder, t }: { readonly store: OkfStore, readonly state: OkfState, readonly pulls: readonly PullView[], readonly folder: string, readonly t: T }): ReactNode {
+function PullList({ state, pulls, host, busy, onSession, t }: { readonly state: OkfState, readonly pulls: readonly PullView[], readonly host: string, readonly busy: boolean, readonly onSession: () => void, readonly t: T }): ReactNode {
   const answer = state.team.pulls
-  const [opening, setOpening] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const note = answer.data?.note
-  const openSession = (): void => {
-    setOpening(true)
-    setError(undefined)
-    store.maintainWiki(folder).then((outcome) => {
-      setOpening(false)
-      if (!outcome.opened) setError(manualText(outcome, t))
-    }, (failure: unknown) => {
-      setOpening(false)
-      setError((failure as Error).message)
-    })
-  }
   return (
     <div>
-      <div style={{ ...st('row'), justifyContent: 'space-between', margin: '6px 0' }}>
-        <span style={st('muted')}>{answer.data === undefined ? '' : t('team.pullsAt', { at: new Date(answer.data.at).toLocaleTimeString() })}</span>
-        <Button disabled={answer.status === 'loading'} onClick={() => { void store.loadPulls(true) }}>{answer.status === 'loading' ? t('team.refreshing') : t('team.refreshPulls')}</Button>
-      </div>
-      {answer.status === 'failed' && <div style={st('error')}>{answer.error}</div>}
-      {note === 'not-github' && <div style={st('note')}>{t('team.pullsNotGithub')}</div>}
-      {note?.startsWith('fetch-failed') === true && <div style={st('note')}>{t('team.pullsFetchFailed')}</div>}
-      {error !== undefined && <div style={st('error')}>{error}</div>}
-      {answer.data !== undefined && pulls.length === 0 && note === undefined && <div style={st('empty')}>{t('team.noPulls')}</div>}
+      <PullsProblem pulls={answer} t={t} />
+      {answer.data === undefined && answer.status === 'loading' && <div style={st('empty')}>{t('preview.loading')}</div>}
+      {answer.data !== undefined && pulls.length === 0 && answer.data.note === undefined && <div style={st('secondary')}>{t('team.noPulls')}</div>}
       {pulls.map(pull => (
-        <div key={pull.number} style={st('twRow')}>
+        <div key={pull.number} style={{ ...st('twRow'), padding: '0 0 16px', marginBottom: 16 }}>
           <div style={st('twRowMain')}>
-            <div style={st('twRowTitle')}>
-              <span>{pull.title}</span>
-              <span style={st('muted')}>#{pull.number}</span>
-              <PullBadge pull={pull} t={t} />
-              {pull.draft && <span style={st('badge')}>{t('team.draft')}</span>}
-            </div>
-            <div style={st('twMeta')}>{t('team.pullMeta', { author: pull.author || '?', branch: pull.branch, files: pull.files, at: new Date(pull.updatedAt).toLocaleString() })}</div>
+            <div><span style={{ fontWeight: 600 }}>{pull.title}</span> <span style={st('secondary')}>#{pull.number}{pull.draft ? ` · ${t('team.draft')}` : ''}</span></div>
+            <div style={{ marginTop: 4 }}><Status tone={PULL_TONE[pullStanding(pull)]}>{pullText(pull, t)}</Status></div>
             {!pull.eligible && pull.reasons.length > 0 && (
-              <ul style={st('twReasons')}>{pull.reasons.slice(0, 6).map(reason => <li key={reason}>{reason}</li>)}</ul>
+              <ul style={{ ...st('twReasons'), fontSize: 'inherit' }}>{pull.reasons.slice(0, 6).map(reason => <li key={reason}>{reason}</li>)}</ul>
             )}
+            <div style={{ ...st('secondary'), marginTop: 4, overflowWrap: 'anywhere' }}>{t('team.pullMeta', { author: pull.author || '?', branch: pull.branch, files: pull.files, at: new Date(pull.updatedAt).toLocaleString() })}</div>
           </div>
-          <div style={st('row')}>
-            {pull.maintainId !== undefined && <Button disabled={opening} onClick={openSession}>{opening ? t('team.opening') : t('team.openSession')}</Button>}
-            <a style={{ ...st('button'), textDecoration: 'none' }} href={pull.url} target="_blank" rel="noreferrer">{t('team.reviewOnHost')}</a>
+          <div style={st('twToolbar')}>
+            {pull.maintainId !== undefined && <Action disabled={busy} onClick={onSession}>{t('team.openSession')}</Action>}
+            <LinkAction href={pull.url}>{t('team.reviewOn', { host })}</LinkAction>
           </div>
         </div>
       ))}
@@ -885,41 +1229,34 @@ function PullList({ store, state, pulls, folder, t }: { readonly store: OkfStore
 }
 
 /**
- * The verdict badge of a pull request.
- * @param props - the pull request.
- * @returns the badge.
- */
-function PullBadge({ pull, t }: { readonly pull: PullView, readonly t: T }): ReactNode {
-  if (pull.checks === 'failure') return <span style={sx('badge', 'badgeError')}>{t('team.checksFailed')}</span>
-  if (!pull.eligible) return <span style={sx('badge', 'badgeWarn')}>{t('team.needsHuman')}</span>
-  if (pull.checks === 'pending') return <span style={sx('badge', 'badgeOk')}>{t('team.eligibleRunning')}</span>
-  return <span style={sx('badge', 'badgeOk')}>{t('team.eligible')}</span>
-}
-
-/**
- * Pages with their review state.
- * @param props - the pages.
+ * The pages with their review state; the ones waiting for review can be marked.
+ * @param props - the pages, reading one, marking some.
  * @returns the list.
  */
-function PageList({ pages, t, empty, onMark }: { readonly pages: readonly WikiPage[], readonly t: T, readonly empty: string, readonly onMark?: (paths: readonly string[]) => Promise<void> }): ReactNode {
+function PageList({ pages, t, onRead, onMark }: { readonly pages: readonly WikiPage[], readonly t: T, readonly onRead: (path: string) => void, readonly onMark: (paths: readonly string[]) => Promise<void> }): ReactNode {
+  const waiting = useMemo(() => pages.filter(needsReview), [pages])
+  const [view, setView] = useState<'review' | 'all'>(waiting.length > 0 ? 'review' : 'all')
   const [filter, setFilter] = useState('')
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  const [busy, setBusy] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase()
-    return needle === '' ? pages : pages.filter(page => `${page.title} ${page.path}`.toLowerCase().includes(needle))
-  }, [pages, filter])
-  if (pages.length === 0) return <div style={st('empty')}>{empty}</div>
-  const mark = (paths: readonly string[], key: string): void => {
-    if (onMark === undefined || paths.length === 0) return
-    setBusy(key)
+    return (view === 'review' ? waiting : pages).filter(page => `${page.title} ${page.path}`.toLowerCase().includes(needle))
+  }, [pages, waiting, view, filter])
+  if (pages.length === 0) return <div style={st('empty')}>{t('team.noPages')}</div>
+  // Only what is on screen is marked: a page hidden by the filter stays as it is.
+  const markable = shown.filter(needsReview)
+  const chosen = markable.filter(page => picked.has(page.path)).map(page => page.path)
+  const allChosen = markable.length > 0 && chosen.length === markable.length
+  const mark = (): void => {
+    setBusy(true)
     setError(undefined)
-    onMark(paths).then(() => {
-      setBusy(undefined)
+    onMark(chosen).then(() => {
+      setBusy(false)
       setPicked(new Set())
     }, (failure: unknown) => {
-      setBusy(undefined)
+      setBusy(false)
       setError((failure as Error).message)
     })
   }
@@ -931,38 +1268,49 @@ function PageList({ pages, t, empty, onMark }: { readonly pages: readonly WikiPa
       return next
     })
   }
-  const allShown = shown.length > 0 && shown.every(page => picked.has(page.path))
   return (
     <div>
-      <input style={{ ...st('input'), margin: '6px 0' }} value={filter} placeholder={t('team.filterPages')} onChange={(event) => { setFilter(event.target.value) }} />
-      {onMark !== undefined && (
-        <div style={{ ...st('row'), margin: '2px 0 6px' }}>
-          <label style={{ ...st('row'), gap: 6, cursor: 'pointer' }}>
-            <input type="checkbox" checked={allShown} onChange={() => { setPicked(allShown ? new Set() : new Set(shown.map(page => page.path))) }} />
-            <span style={st('note')}>{t('team.selectAll')}</span>
-          </label>
-          <Button variant="primary" disabled={busy !== undefined || picked.size === 0} title={t('team.markHint')} onClick={() => { mark([...picked], 'batch') }}>{busy === 'batch' ? t('team.marking') : t('team.markSelected', { count: picked.size })}</Button>
-        </div>
-      )}
+      <div style={{ ...st('twToolbar'), marginBottom: 12 }}>
+        <Filters items={[{ id: 'review', label: t('team.tabReview', { count: waiting.length }) }, { id: 'all', label: t('team.filterAll', { count: pages.length }) }]} current={view} onPick={setView} />
+        <input type="search" style={st('twSearch')} value={filter} placeholder={t('team.filterPages')} aria-label={t('team.filterPages')} onChange={(event) => { setFilter(event.target.value) }} />
+        {waiting.length > 0 && <Action variant="primary" disabled={busy || chosen.length === 0} title={t('team.markHint')} onClick={mark}>{busy ? t('team.marking') : chosen.length === 0 ? t('team.markReviewed') : t('team.markSelected', { count: chosen.length })}</Action>}
+      </div>
       {error !== undefined && <div style={{ ...st('error'), marginBottom: 6 }}>{error}</div>}
+      {markable.length > 1 && (
+        <label style={{ ...st('twRow'), ...st('secondary'), alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" style={st('twCheck')} checked={allChosen} onChange={() => { setPicked(allChosen ? new Set() : new Set(markable.map(page => page.path))) }} />
+          {t('team.selectAll')}
+        </label>
+      )}
+      {shown.length === 0 && <div style={st('empty')}>{filter.trim() === '' ? t('team.noReview') : t('team.noMatch')}</div>}
       {shown.map(page => (
-        <div key={page.path} style={st('twRow')}>
-          {onMark !== undefined && <input type="checkbox" style={{ marginRight: 8 }} checked={picked.has(page.path)} onChange={() => { toggle(page.path) }} aria-label={page.title} />}
-          <div style={st('twRowMain')}>
-            <div style={st('twRowTitle')}>
-              <span>{page.title}</span>
-              {page.review === 'reviewed'
-                ? <span style={sx('badge', 'badgeOk')}>{t('team.reviewedBy', { who: page.reviewer ?? '?', at: page.reviewedAt ?? '?' })}</span>
-                : <span style={sx('badge', 'badgeWarn')}>{page.generatedBy === undefined ? t('team.unreviewed') : t('team.unreviewedBy', { who: page.generatedBy, at: page.generatedAt ?? '?' })}</span>}
-              {page.overdue && <span style={sx('badge', 'badgeError')}>{page.stage === 'needs_review' ? 'needs review' : t('team.stale', { at: page.staleAfter ?? '?' })}</span>}
-            </div>
-            <div style={st('twMono')}>{page.path}{page.type === undefined ? '' : ` · ${page.type}`}</div>
+        <div key={page.path} style={{ ...st('twRow'), flexWrap: 'nowrap' }}>
+          {needsReview(page)
+            ? <input type="checkbox" style={{ ...st('twCheck'), marginTop: 3 }} checked={picked.has(page.path)} onChange={() => { toggle(page.path) }} aria-label={page.title} />
+            : markable.length > 0 && <span style={{ flex: 'none', width: 16 }} />}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <NameButton style={{ fontSize: 14, fontWeight: 500 }} title={t('team.readPage')} onClick={() => { onRead(page.path) }}>{page.title}</NameButton>
+            <div style={{ ...st('secondary'), ...st('twEllipsis') }} title={page.path}>{page.path}{page.type === undefined ? '' : ` · ${page.type}`}</div>
           </div>
-          {onMark !== undefined && <Button style={{ minHeight: 24 }} disabled={busy !== undefined} title={t('team.markHint')} onClick={() => { mark([page.path], page.path) }}>{busy === page.path ? t('team.marking') : t('team.markReviewed')}</Button>}
+          <div style={{ maxWidth: '46%' }}><Status tone={needsReview(page) ? 'warn' : 'ok'}>{pageText(page, t)}</Status></div>
         </div>
       ))}
     </div>
   )
+}
+
+/**
+ * A page's review state in words.
+ * @param page - the page.
+ * @param t - translate.
+ * @returns the text.
+ */
+function pageText(page: WikiPage, t: T): string {
+  const review = page.review === 'reviewed'
+    ? t('team.reviewedBy', { who: page.reviewer ?? '?', at: page.reviewedAt ?? '?' })
+    : page.generatedBy === undefined ? t('team.unreviewed') : t('team.unreviewedBy', { who: page.generatedBy, at: page.generatedAt ?? '?' })
+  if (!page.overdue) return review
+  return `${page.stage === 'needs_review' ? t('team.flagged') : t('team.stale', { at: page.staleAfter ?? '?' })} · ${review}`
 }
 
 /**
@@ -972,26 +1320,25 @@ function PageList({ pages, t, empty, onMark }: { readonly pages: readonly WikiPa
  */
 function BundlesTab({ store, entries, t }: { readonly store: OkfStore, readonly entries: readonly LibraryEntry[], readonly t: T }): ReactNode {
   return (
-    <div style={{ ...st('twDetail'), flex: 1 }}>
-      <div style={{ ...st('row'), justifyContent: 'space-between', marginBottom: 8 }}>
-        <span style={st('note')}>{t('team.bundlesHint')}</span>
-        <Button onClick={() => { store.openDialog() }}>{t('add.open')}</Button>
+    <div style={st('twContent')}>
+      <div style={{ ...st('twToolbar'), marginBottom: 8 }}>
+        <span style={{ ...st('secondary'), flex: '1 1 260px' }}>{t('team.bundlesHint')}</span>
+        <Action onClick={() => { store.openDialog() }}>{t('add.open')}</Action>
       </div>
       {entries.length === 0 && <div style={st('empty')}>{t('library.empty')}</div>}
-      {entries.map(entry => (
-        <div key={entry.id} style={st('twRow')}>
-          <div style={st('twRowMain')}>
-            <div style={st('twRowTitle')}>
-              <span>{entry.name}</span>
-              <span style={st('badge')}>{entry.origin.kind === 'git' ? t('origin.git') : t('origin.local')}</span>
-              {entry.team !== undefined && <span style={sx('badge', 'badgeBrand')}>{t('team.maintainBadge')}</span>}
-              {entry.workspace !== undefined && entry.team === undefined && <span style={sx('badge', 'badgeBrand')}>{t('badge.editable')}</span>}
+      {entries.map((entry) => {
+        const where = entry.origin.kind === 'git' ? entry.origin.url : entry.root
+        return (
+          <div key={entry.id} style={{ ...st('twRow'), flexWrap: 'nowrap', alignItems: 'center' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>{entry.name}</div>
+              <div style={{ ...st('secondary'), ...st('twEllipsis') }} title={where}>{where}</div>
             </div>
-            <div style={st('twMono')}>{entry.origin.kind === 'git' ? entry.origin.url : entry.root}</div>
+            <span style={{ ...st('secondary'), flex: 'none' }}>{entry.team !== undefined ? t('team.maintainBadge') : [entry.origin.kind === 'git' ? t('origin.git') : t('origin.local'), entry.workspace === undefined ? '' : t('badge.editable')].filter(Boolean).join(' · ')}</span>
+            <Action onClick={() => { store.openDialog({ bundleId: entry.id }) }}>{t('team.openInDialog')}</Action>
           </div>
-          <Button onClick={() => { store.openDialog({ bundleId: entry.id }) }}>{t('team.openInDialog')}</Button>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
