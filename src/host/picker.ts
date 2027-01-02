@@ -11,7 +11,7 @@
  *   `-EncodedCommand` and the start folder as an environment variable, so no
  *   path is ever quoted into a command line. Output is UTF-8, for non-ASCII paths.
  * - macOS: `osascript` with `choose folder`.
- * - Linux and the rest: `zenity`, else `kdialog`.
+ * - Linux and the rest: `zenity`, else `kdialog`, when there is a display.
  *
  * Cancelling answers `null`, never an error.
  */
@@ -92,6 +92,17 @@ export function pickerCommands(platform: NodeJS.Platform, title: string, start: 
   ]
 }
 
+/**
+ * Whether programs this process starts have a screen to draw on.
+ * @param platform - `process.platform`.
+ * @param env - the environment.
+ * @returns false on a Linux (or other Unix) server with no display session.
+ */
+export function hasDisplay(platform: NodeJS.Platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (platform === 'win32' || platform === 'darwin') return true
+  return Boolean(env.DISPLAY) || Boolean(env.WAYLAND_DISPLAY)
+}
+
 /** What one attempt did. */
 type Attempt = { readonly kind: 'picked', readonly path: string } | { readonly kind: 'cancelled' } | { readonly kind: 'missing' } | { readonly kind: 'failed', readonly message: string }
 
@@ -139,6 +150,10 @@ export async function pickFolder(options: PickOptions = {}): Promise<string | nu
   const start = options.start === undefined || options.start.trim() === '' ? undefined : options.start.trim()
   const usable = start !== undefined && await stat(start).then(info => info.isDirectory(), () => false) ? start : undefined
   const commands = options.commands ?? pickerCommands(options.platform ?? process.platform, options.title ?? 'Choose a folder', usable)
+  // Without a display a dialog exits like a cancelled one, which would read as "nothing happened".
+  if (options.commands === undefined && !hasDisplay(options.platform ?? process.platform)) {
+    throw new LibraryError('no-picker', 'The computer running dsh has no display to open a folder dialog on. Type the folder\'s path instead.', 501)
+  }
   let failure: string | undefined
   for (const command of commands) {
     const result = await attempt(command)

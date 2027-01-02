@@ -8,12 +8,12 @@
  * one surface covers all three jobs: fetch, preview, select.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import type { Translate } from '../types/contract.ts'
+import type { RenderFactorySlot, Translate } from '../types/contract.ts'
 import type { BundleSummary, LibraryEntry, PageContent, PageSource, PageSummary, PickFolderAnswer } from '../types/okf.ts'
 import type { OkfKey } from './locales.ts'
 import { fixSourceLink } from '../shared/gitweb.ts'
 import { bundleFile, renderMarkdown } from './markdown.tsx'
-import { ApiFailure, type OkfState, type OkfStore } from './store.ts'
+import { ApiFailure, type OpenedIn, type OkfState, type OkfStore } from './store.ts'
 import { st, sx } from './styles.ts'
 
 /** The store seat both registrations' inject faces supply. */
@@ -127,24 +127,62 @@ export function SessionChip({ store, sessionId, t, compact = false }: SessionChi
 }
 
 /** Props of {@link OkfDialog}. */
-export type OkfDialogProps = OkfInjected & { readonly t: T }
+export type OkfDialogProps = OkfInjected & {
+  readonly t: T
+  /** DSH's Component Factory seat; absent on older builds. */
+  readonly renderFactorySlot?: RenderFactorySlot | undefined
+}
+
+/** Ask the person for a folder on the Host. */
+type PickFolder = (start: string) => Promise<PickFolderAnswer>
+
+/** One folder request waiting for the person. */
+interface PickRequest {
+  readonly start: string
+  readonly settle: (answer: Promise<PickFolderAnswer>) => void
+}
+
+/**
+ * The plugin's own folder dialog, for a DSH whose folder dialog is not loaded:
+ * the Host opens the system's.
+ * @param props - what to run, once.
+ * @returns nothing.
+ */
+function HostPicker({ run }: { readonly run: () => void }): ReactNode {
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    run()
+  }, [run])
+  return null
+}
 
 /**
  * The overlay entry: renders the dialog while it is open, nothing otherwise.
  * @param props - store and translate seat.
  * @returns the dialog or null.
  */
-export function OkfDialog({ store, t }: OkfDialogProps): ReactNode {
+export function OkfDialog({ store, t, renderFactorySlot }: OkfDialogProps): ReactNode {
   const state = useOkf(store)
   const { dialog } = state
+  const [request, setRequest] = useState<PickRequest | undefined>(undefined)
+  const pickFolder: PickFolder = start => renderFactorySlot === undefined
+    ? store.pickFolder(start)
+    : new Promise((resolve) => {
+        setRequest({ start, settle: (answer) => { setRequest(undefined); resolve(answer) } })
+      })
+  // Escape belongs to the folder dialog while it is open.
+  const picking = request !== undefined
   useEffect(() => {
-    if (!dialog.open) return undefined
+    if (!dialog.open || picking) return undefined
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') store.closeDialog()
     }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
-  }, [dialog.open, store])
+  }, [dialog.open, picking, store])
+  useEffect(() => { if (!dialog.open) setRequest(undefined) }, [dialog.open])
   if (!dialog.open) return null
   const entry = state.library.entries.find(candidate => candidate.id === dialog.bundleId)
   return (
@@ -156,7 +194,7 @@ export function OkfDialog({ store, t }: OkfDialogProps): ReactNode {
           <Button onClick={() => { store.closeDialog() }} ariaLabel={t('dialog.close')} style={st('iconButton')}>✕</Button>
         </div>
         <div style={st('body')}>
-          <LibraryPane store={store} state={state} t={t} />
+          <LibraryPane store={store} state={state} pickFolder={pickFolder} t={t} />
           <div style={st('main')}>
             {entry === undefined
               ? <div style={st('empty')}>{t('preview.pick')}</div>
@@ -164,6 +202,13 @@ export function OkfDialog({ store, t }: OkfDialogProps): ReactNode {
           </div>
         </div>
       </div>
+      {request !== undefined && renderFactorySlot?.('directory.browser', {
+        open: true,
+        busy: false,
+        onPicked: (path) => { request.settle(store.folderKind(path)) },
+        onCancel: () => { request.settle(Promise.resolve({ path: null })) },
+        onError: (message) => { request.settle(Promise.reject(new Error(message))) },
+      }, { fallback: <HostPicker run={() => { request.settle(store.pickFolder(request.start)) }} /> }) as ReactNode}
     </div>
   )
 }
@@ -208,7 +253,7 @@ function SessionBar({ store, state, sessionId, t }: { readonly store: OkfStore, 
  * @param props - store, state, translate seat.
  * @returns the column.
  */
-function LibraryPane({ store, state, t }: { readonly store: OkfStore, readonly state: OkfState, readonly t: T }): ReactNode {
+function LibraryPane({ store, state, pickFolder, t }: { readonly store: OkfStore, readonly state: OkfState, readonly pickFolder: PickFolder, readonly t: T }): ReactNode {
   const [adding, setAdding] = useState(false)
   const { library, dialog } = state
   const sessionBundle = dialog.sessionId === undefined ? undefined : state.selections[dialog.sessionId]?.bundleId
@@ -228,7 +273,7 @@ function LibraryPane({ store, state, t }: { readonly store: OkfStore, readonly s
         ))}
         <div style={{ marginTop: 8 }}>
           {adding
-            ? <AddForm store={store} t={t} onDone={(entry) => { setAdding(false); if (entry !== undefined) store.preview(entry.id) }} />
+            ? <AddForm store={store} pickFolder={pickFolder} t={t} onDone={(entry) => { setAdding(false); if (entry !== undefined) store.preview(entry.id) }} />
             : <Button onClick={() => { setAdding(true) }} style={{ width: '100%' }}>{`＋ ${t('add.open')}`}</Button>}
         </div>
         {library.libraryDir !== undefined && <p style={st('note')}>{t('library.dir', { dir: library.libraryDir })}</p>}
@@ -280,7 +325,7 @@ function providerLabel(entry: LibraryEntry): string {
  * @param props - store, translate seat, and the done callback.
  * @returns the form.
  */
-function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T, readonly onDone: (entry?: LibraryEntry) => void }): ReactNode {
+function AddForm({ store, pickFolder, t, onDone }: { readonly store: OkfStore, readonly pickFolder: PickFolder, readonly t: T, readonly onDone: (entry?: LibraryEntry) => void }): ReactNode {
   const [tab, setTab] = useState<'git' | 'local'>('git')
   const [url, setUrl] = useState('')
   const [ref, setRef] = useState('')
@@ -320,7 +365,7 @@ function AddForm({ store, t, onDone }: { readonly store: OkfStore, readonly t: T
   const browse = (): void => {
     setPicking(true)
     setError(undefined)
-    store.pickFolder(local).then((answer) => {
+    pickFolder(local).then((answer) => {
       setPicking(false)
       if (answer.path === null) return
       setLocal(answer.path)
@@ -647,7 +692,7 @@ function MarkReviewed({ store, folder, path, t }: { readonly store: OkfStore, re
 
 /**
  * A page's `sources`: pages open in place, files kept as-is (a workbook, a
- * PDF) open with their default app, URLs open in the browser, and files
+ * PDF) open as `store.openFile` decides, URLs open in the browser, and files
  * outside the bundle (a repo file the page pins) show as text.
  * @param props - the entries and how to open them.
  * @returns the list.
@@ -677,6 +722,9 @@ function SourceList({ sources, pagePath, openPage, openFile, t }: { readonly sou
   )
 }
 
+/** What to say once a file opened. */
+const OPENED: Readonly<Record<OpenedIn, OkfKey>> = { app: 'page.opened', preview: 'page.previewed', download: 'page.downloaded' }
+
 /**
  * One page: back link, frontmatter, rendered body.
  * @param props - the entry and page path.
@@ -696,7 +744,7 @@ function PageView({ store, entry, path, summary, t }: { readonly store: OkfStore
   const known = summary.pages.find(candidate => candidate.path === path)
   const [opening, setOpening] = useState<{ readonly text: string, readonly error: boolean } | undefined>(undefined)
   useEffect(() => { setOpening(undefined) }, [path])
-  /** Open a bundle file that is not a page (a workbook, PDF, image) with its default app. */
+  /** Open a bundle file that is not a page (a workbook, PDF, image). */
   const open = (target: string): void => {
     if (target.toLowerCase().endsWith('.md')) {
       store.openPage(target)
@@ -704,7 +752,7 @@ function PageView({ store, entry, path, summary, t }: { readonly store: OkfStore
     }
     setOpening(undefined)
     store.openFile(entry.id, target).then(
-      () => { setOpening({ text: t('page.opened', { name: target.split('/').at(-1) ?? target }), error: false }) },
+      (where) => { setOpening({ text: t(OPENED[where], { name: target.split('/').at(-1) ?? target }), error: false }) },
       (failure: unknown) => { setOpening({ text: t('page.openFailed', { path: target, message: (failure as Error).message }), error: true }) },
     )
   }

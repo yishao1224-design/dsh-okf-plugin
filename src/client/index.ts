@@ -27,17 +27,20 @@
  * loads on a shell that does not provide them; Edit as workspace then hands the
  * user the folder to add by hand.
  */
-import type { ClientContext } from '../types/contract.ts'
-import type { WorkspaceNavigation } from './store.ts'
+import type { ClientContext, SidebarRightService } from '../types/contract.ts'
+import type { FileSurfaces, WorkspaceNavigation } from './store.ts'
 import { OkfDialog, SessionChip } from './components.tsx'
 import type { OkfInjected } from './components.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createOkfStore } from './store.ts'
 import { MaintainButton, OpenPrDialog, TeamWikiIcon, TeamWikiPage } from './team.tsx'
-import { GRAPH_ID, GRAPH_KIND, GraphGlyph, GraphTab } from './graph.tsx'
+import { GRAPH_ID, GRAPH_KIND, GraphGlyph, GraphTab, sessionFileAddress } from './graph.tsx'
 
 /** The `main` key of the Team Wiki page and the id of its sidebar entry. */
 export const PANEL_ID = 'okf-team-wiki'
+
+/** Files DSH's right sidebar shows as documents; any other kind is downloaded. */
+const PREVIEWED = /\.(pdf|docx?|xlsx?|pptx?|csv|tsv|png|jpe?g|gif|webp|bmp|ico|svg|html?|txt|json|ya?ml|xml)$/i
 
 /** Required services: the slot registry and dictionaries. */
 export const inject = ['slots', 'locale']
@@ -64,10 +67,35 @@ export function apply(ctx: ClientContext): void {
       return () => { layout = undefined }
     }, 'okf: layout service')
   })
+  let sidebar: SidebarRightService | undefined
+  const files: FileSurfaces = {
+    atHost: () => {
+      const kind = (globalThis as { __DSH_DIRECTORY_PICKER_BACKEND__?: { kind?: string } }).__DSH_DIRECTORY_PICKER_BACKEND__?.kind
+      return kind === undefined ? undefined : kind === 'native'
+    },
+    preview: (path) => {
+      const sessionId = sidebar?.mounted?.getSnapshot()
+      if (sidebar?.openResource === undefined || sessionId === undefined || !PREVIEWED.test(path)) return false
+      try {
+        sidebar.openResource(sessionFileAddress(sessionId, path))
+        return true
+      } catch {
+        return false
+      }
+    },
+    download: (url, name) => {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = name
+      document.body.append(link)
+      link.click()
+      link.remove()
+    },
+  }
   const current = (): WorkspaceNavigation | undefined => (navigation === undefined ? undefined : { ...navigation, ...layout === undefined ? {} : { layout } })
 
   ctx.effect(() => {
-    const store = createOkfStore(undefined, current)
+    const store = createOkfStore(undefined, current, files)
     const injected = (): OkfInjected => ({ store })
     const disposeDialog = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay',
@@ -126,6 +154,10 @@ export function apply(ctx: ClientContext): void {
     ]
     // The right sidebar is optional: an older shell without it still loads the rest.
     ctx.inject(['sidebarRightTabs', 'sidebarRight'], (scope) => {
+      scope.effect(() => {
+        sidebar = scope.sidebarRight
+        return () => { sidebar = undefined }
+      }, 'okf: right sidebar service')
       scope.effect(() => scope.sidebarRightTabs.register({
         id: GRAPH_ID,
         kind: GRAPH_KIND,

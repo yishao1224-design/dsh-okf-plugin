@@ -212,8 +212,15 @@ export interface OkfStore {
   addLocal(path: string, id?: string, initialize?: boolean, subfolder?: string): Promise<AddLocalAnswer>
   /** Open the system folder dialog on the Host's machine. */
   pickFolder(start?: string): Promise<PickFolderAnswer>
-  /** Open a bundle file (a workbook, PDF, image kept under sources/) with its default app on the Host's machine. */
-  openFile(id: string, path: string): Promise<void>
+  /** What a folder on the Host holds, for a path chosen in DSH's own dialog. */
+  folderKind(path: string): Promise<PickFolderAnswer>
+  /**
+   * Open a bundle file (a workbook, PDF, image kept under sources/): with its
+   * default app when the person sits at the Host's machine, else in DSH's
+   * right sidebar, else as a browser download.
+   * @returns which of them happened.
+   */
+  openFile(id: string, path: string): Promise<OpenedIn>
   update(id: string, force?: boolean): Promise<{ entry: LibraryEntry, changed: boolean }>
   remove(id: string, deleteFiles: boolean): Promise<void>
   /**
@@ -304,13 +311,34 @@ export function wikiWorkspaceTitle(project: string): string {
  */
 export type AgentAsker = (prompt: string) => 'sent' | 'composer-busy'
 
+/** Where {@link OkfStore.openFile} opened a file. */
+export type OpenedIn = 'app' | 'preview' | 'download'
+
+/** What opening a bundle file needs from the page. */
+export interface FileSurfaces {
+  /** Whether the Host's screen is the person's own, as DSH judged at boot; undefined when this DSH does not say. */
+  atHost(): boolean | undefined
+  /** Show a Host file in DSH's right sidebar; false when it cannot (no session on screen, or a type it cannot show). */
+  preview(path: string): boolean
+  /** Have the browser download a document-relative URL. */
+  download(url: string, name: string): void
+}
+
+/** Without a page around it, the store only has the Host's default app. */
+const NO_SURFACES: FileSurfaces = {
+  atHost: () => undefined,
+  preview: () => false,
+  download: () => { throw new Error('This page cannot download files.') },
+}
+
 /**
  * Create the store.
  * @param fetcher - the fetch to use; defaults to the page's global one.
  * @param navigation - DSH's Workspace services when reachable; read at call time, since they can arrive after the store.
+ * @param files - how this page can open bundle files.
  * @returns the store; the caller must dispose it.
  */
-export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fetch(input, init), navigation: () => WorkspaceNavigation | undefined = () => undefined): OkfStore {
+export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fetch(input, init), navigation: () => WorkspaceNavigation | undefined = () => undefined, files: FileSurfaces = NO_SURFACES): OkfStore {
   const listeners = new Set<() => void>()
   let state: OkfState = {
     library: { status: 'loading', entries: [] },
@@ -497,7 +525,29 @@ export function createOkfStore(fetcher: Fetcher = (input, init) => globalThis.fe
       await refreshLibrary()
       return answer
     },
-    openFile: async (id, path) => { await call<{ ok: boolean }>(fetcher, ROUTES.openFile, { method: 'POST', body: { id, path } }) },
+    async openFile(id, path) {
+      if (files.atHost() !== false) {
+        try {
+          await call<{ ok: boolean }>(fetcher, ROUTES.openFile, { method: 'POST', body: { id, path } })
+          return 'app'
+        } catch (error) {
+          if (!(error instanceof ApiFailure && error.code === 'no-opener')) throw error
+        }
+      }
+      const query = new URLSearchParams({ id, path }).toString()
+      const url = `${relative(ROUTES.file)}?${query}`
+      // A download that fails is saved as an error page, so look first.
+      const found = await fetcher(url, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+      if (!found.ok) throw new ApiFailure('not-found', found.status === 404 ? 'There is no such file in the bundle.' : `The DSH Host answered ${String(found.status)}.`, found.status)
+      const root = state.library.entries.find(entry => entry.id === id)?.root
+      if (root !== undefined && files.preview(`${root.replace(/[\\/]+$/, '')}/${path}`)) {
+        set({ dialog: { ...state.dialog, open: false } })
+        return 'preview'
+      }
+      files.download(url, path.split('/').at(-1) ?? path)
+      return 'download'
+    },
+    folderKind: path => call<PickFolderAnswer>(fetcher, ROUTES.folderKind, { method: 'POST', body: { path } }),
     pickFolder: start => call<PickFolderAnswer>(fetcher, ROUTES.pickFolder, { method: 'POST', body: start === undefined || start.trim() === '' ? {} : { start: start.trim() }, timeoutMs: PICK_TIMEOUT_MS }),
     async update(id, force = false) {
       const answer = await call<{ entry: LibraryEntry, changed: boolean }>(fetcher, ROUTES.update, { method: 'POST', body: { id, force }, timeoutMs: GIT_TIMEOUT_MS })

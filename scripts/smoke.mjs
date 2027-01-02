@@ -18,7 +18,7 @@
  * Usage: node scripts/smoke.mjs
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -106,7 +106,7 @@ host.apply({
   },
 }, { libraryDir, indexChars: 2000, skills: false })
 
-check(routes.size === 30, `expected 30 routes, saw ${String(routes.size)}`)
+check(routes.size === 32, `expected 32 routes, saw ${String(routes.size)}`)
 check([...routes.values()].every(route => route.path.startsWith('/api/okf/') && route.requestBody === 'buffered'), 'every route must sit under /api/okf with a buffered body')
 check(injected.join('|') === 'systemPrompt|tools', `optional services ${injected.join('|')}`)
 check(contexts.length === 1 && contexts[0].name === 'okf:session-bundle' && typeof contexts[0].text === 'function', 'one prompt context with a text callback')
@@ -181,6 +181,38 @@ for (const bad of ['../../../README.md', '.git/config', 'sources/../../../x']) {
 }
 answer = await api('/api/okf/open-file', { method: 'POST', body: { id: 'alpha-kb', path: 'sources/missing.xlsx' } })
 check(answer.status === 404 && answer.body.error.code === 'not-found', `open-file of a missing file answers 404 ${JSON.stringify(answer.body)}`)
+// The same files as a browser download, for a person who is not at the Host's machine.
+{
+  const fileRoute = routes.get('/api/okf/file')
+  const file = (path, method = 'GET') => fileRoute.fetch(new Request(`http://127.0.0.1:3080/api/okf/file?${new URLSearchParams({ id: 'alpha-kb', path })}`, { method }))
+  const name = '预算 1.html'
+  write(join(checkout, 'docs', 'kb'), { [`sources/${name}`]: '<script>1</script>' })
+  // Windows makes links only with a privilege.
+  const linked = process.platform !== 'win32'
+  if (linked) symlinkSync(join(work, 'remote-a', 'README.md'), join(checkout, 'docs', 'kb', 'sources', 'out.txt'))
+  const got = await file(`/sources/${name}`)
+  check(got.status === 200 && await got.text() === '<script>1</script>' && got.headers.get('content-type') === 'application/octet-stream' && got.headers.get('x-content-type-options') === 'nosniff' && got.headers.get('content-disposition') === `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, `a source file downloads as opaque bytes ${JSON.stringify([...got.headers])}`)
+  const head = await file(`sources/${name}`, 'HEAD')
+  check(head.status === 200 && head.headers.get('content-length') === '18' && await head.text() === '', 'HEAD answers the size only')
+  check((await file('sources/missing.xlsx', 'HEAD')).status === 404, 'a missing download answers 404')
+  for (const bad of ['../../../README.md', '.git/config', ...linked ? ['sources/out.txt'] : []]) check((await file(bad)).status === 400, `download ${bad} is refused`)
+  // A Linux server without a display says so, rather than starting a program nobody sees.
+  if (process.platform === 'linux') {
+    const display = [process.env.DISPLAY, process.env.WAYLAND_DISPLAY]
+    delete process.env.DISPLAY
+    delete process.env.WAYLAND_DISPLAY
+    answer = await api('/api/okf/open-file', { method: 'POST', body: { id: 'alpha-kb', path: `sources/${name}` } })
+    check(answer.status === 501 && answer.body.error.code === 'no-opener', `open-file without a display answers 501 ${JSON.stringify(answer.body)}`)
+    answer = await api('/api/okf/pick-folder', { method: 'POST', body: {} })
+    check(answer.status === 501 && answer.body.error.code === 'no-picker', `pick-folder without a display answers 501 ${JSON.stringify(answer.body)}`)
+    if (display[0] !== undefined) process.env.DISPLAY = display[0]
+    if (display[1] !== undefined) process.env.WAYLAND_DISPLAY = display[1]
+  }
+  rmSync(join(checkout, 'docs', 'kb', 'sources'), { recursive: true })
+  execFileSync('git', ['-C', checkout, 'checkout', '--', '.'])
+}
+answer = await api('/api/okf/folder-kind', { method: 'POST', body: { path: join(checkout, 'docs', 'kb') } })
+check(answer.status === 200 && answer.body.kind === 'bundle', `folder-kind ${JSON.stringify(answer.body)}`)
 for (const bad of ['../../../README.md', 'concepts/../../../README.md', '..\\..\\README.md', 'concepts/alpha.txt']) {
   answer = await api('/api/okf/page', { query: { id: 'alpha-kb', path: bad } })
   check(answer.status === 400, `path ${bad} answered ${String(answer.status)}`)
@@ -593,6 +625,9 @@ const tabTypes = []
 const noTabs = []
 const openTabsStub = { getSnapshot: () => noTabs, subscribe: () => () => {} }
 const registrations = []
+const previewed = []
+let onScreen
+const sidebarStub = { openTabs: openTabsStub, mounted: { getSnapshot: () => onScreen, subscribe: () => () => {} }, openResource: (address) => { previewed.push(address) } }
 const disposers = []
 let dictionaries
 const slotsStub = {
@@ -604,7 +639,7 @@ client.apply({
   effect,
   inject: (deps, callback) => {
     clientInjected.push(deps.join(','))
-    if (deps.includes('sidebarRightTabs')) callback({ sidebarRightTabs: { register: (definition) => { tabTypes.push(definition); return () => { tabTypes.splice(tabTypes.indexOf(definition), 1) } } }, sidebarRight: { openTabs: openTabsStub }, slots: slotsStub, effect })
+    if (deps.includes('sidebarRightTabs')) callback({ sidebarRightTabs: { register: (definition) => { tabTypes.push(definition); return () => { tabTypes.splice(tabTypes.indexOf(definition), 1) } } }, sidebarRight: sidebarStub, slots: slotsStub, effect })
     else callback({ workspaces: workspacesStub, uiWorkspace: uiWorkspaceStub, effect })
   },
   locale: { register: (ns, dict) => { dictionaries = dict; registrations.push({ kind: 'dictionary', ns }); return () => { registrations.push({ kind: 'dictionary-disposed' }) } }, getLocale: () => ({ active: 'en' }), bind: () => (k, params = {}) => String(dictionaries?.en[k] ?? k).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? '')) },
@@ -640,6 +675,27 @@ check(html.includes('<option value="alpha-kb" selected="">'), 'the session selec
 check(html.includes('Used by this session'), 'the previewed bundle is marked as the session\'s')
 check(clientInjected.join('|') === 'workspaces,uiWorkspace|layout|sidebarRightTabs,sidebarRight', `optional client services ${clientInjected.join('|')}`)
 check(html.includes('>Edit as workspace<') && !html.includes('Editable'), 'a read-only bundle offers Edit as workspace')
+
+// Opening a source file away from the Host: DSH's right sidebar for a session on screen, else a download.
+{
+  const root = store.getSnapshot().library.entries.find(item => item.id === 'alpha-kb').root
+  write(root, { 'sources/a b.xlsx': 'x', 'sources/flow.drawio': 'x' })
+  const downloads = []
+  globalThis.__DSH_DIRECTORY_PICKER_BACKEND__ = { kind: 'browse' }
+  globalThis.document = { createElement: () => { const link = { click: () => { downloads.push(`${link.download} ${link.href}`) }, remove: () => {} }; return link }, body: { append: () => {} } }
+  const before = calls.length
+  check(await store.openFile('alpha-kb', 'sources/a b.xlsx') === 'download' && downloads[0] === 'a b.xlsx api/okf/file?id=alpha-kb&path=sources%2Fa+b.xlsx', `no session on screen downloads ${JSON.stringify(downloads)}`)
+  check(!calls.slice(before).some(item => String(item.input).includes('open-file')), 'nothing opens on a Host the person is not at')
+  onScreen = 's-1'
+  check(await store.openFile('alpha-kb', 'sources/a b.xlsx') === 'preview' && previewed[0] === client.sessionFileAddress('s-1', `${root}/sources/a b.xlsx`) && store.getSnapshot().dialog.open === false, `a session on screen previews ${JSON.stringify(previewed)}`)
+  check(await store.openFile('alpha-kb', 'sources/flow.drawio') === 'download' && downloads.length === 2, 'a kind DSH cannot preview downloads')
+  check(await store.openFile('alpha-kb', 'sources/none.pdf').then(() => false, error => error.status === 404), 'a missing file is an error, not a download')
+  delete globalThis.__DSH_DIRECTORY_PICKER_BACKEND__
+  delete globalThis.document
+  onScreen = undefined
+  rmSync(join(root, 'sources'), { recursive: true })
+  store.openDialog({ sessionId: 's-1' })
+}
 
 // Edit as workspace through DSH's Workspace services: mark editable, register, wait for the row, connect, attach, open.
 let outcome = await store.editAsWorkspace('alpha-kb')

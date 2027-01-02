@@ -265,6 +265,8 @@ export const ROUTES = {
   addLocal: `${API_BASE}/add-local`,
   /** POST `PickFolderRequest`: open the system folder dialog on the Host's machine. */
   pickFolder: `${API_BASE}/pick-folder`,
+  /** POST `{ path }`: what a folder chosen in DSH's own folder dialog holds (`PickFolderAnswer`). */
+  folderKind: `${API_BASE}/folder-kind`,
   /** POST `{ id }`: make a bundle editable in place, in a workspace of its own. */
   editWorkspace: `${API_BASE}/edit-workspace`,
   /** POST `{ id, deleteFiles? }`: forget an entry. */
@@ -277,6 +279,8 @@ export const ROUTES = {
   graph: `${API_BASE}/graph`,
   /** POST `OpenFileRequest`: open a bundle file (a workbook, PDF, image kept under sources/) with its default app on the Host's machine. */
   openFile: `${API_BASE}/open-file`,
+  /** GET `?id=&path=`: the same file as a browser download; HEAD checks that it is there. */
+  file: `${API_BASE}/file`,
   /** GET `?sessionId=`: the selection, or null. POST `{ sessionId, bundleId|null }`: set or clear it. */
   session: `${API_BASE}/session`,
   team: `${API_BASE}/team`,

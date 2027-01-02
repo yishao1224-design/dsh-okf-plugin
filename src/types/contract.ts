@@ -21,6 +21,8 @@
  * - `packages/client/ui-workspace/src/client/navigation.ts` — `uiWorkspace` (`connectWorkspace`, `openSession`).
  * - `packages/client/ui-sidebar-right/src/client` (0.2.3) — `sidebarRightTabs.register`, the keyed
  *   `sidebar.right.pane.tab` seat and its `useTabInfo` hook, `sidebarRight.openTabs`.
+ * - `packages/host/directory-picker-auto/src` (0.4.0-rc.2) — the `directory.browser` Factory and the page global
+ *   `__DSH_DIRECTORY_PICKER_BACKEND__` (`native` when the person sits at the Host's display, else `browse`).
  * - `packages/util/workspace-path/src/file-address.ts` — the `dsh-resource://file/session/…` address grammar.
  *
  * When a DSH upgrade moves one of these shapes, update only this file.
@@ -277,6 +279,25 @@ export interface SidebarRightOpenTab {
   readonly contentId: string
 }
 
+/**
+ * DSH's Component Factory seat, which its renderer passes to every slot
+ * component (`renderFactorySlot` in `packages/client/ui-slots`, 0.2.3-alpha.3
+ * and later), reduced to the folder dialog: `directory.browser` is the dialog
+ * behind DSH's own Add workspace, listing the Host's folders in the page, or
+ * opening the system's dialog when the person sits at the Host.
+ */
+export type RenderFactorySlot = (
+  name: 'directory.browser',
+  props: {
+    readonly open: boolean
+    readonly busy: boolean
+    readonly onPicked: (path: string) => void
+    readonly onCancel: () => void
+    readonly onError: (message: string) => void
+  },
+  options?: { readonly fallback?: unknown },
+) => unknown
+
 /** A read-only observable value. */
 export interface ObservableSnapshot<V> {
   getSnapshot(): V
@@ -287,6 +308,10 @@ export interface ObservableSnapshot<V> {
 export interface SidebarRightService {
   /** Every open tab of every session; absent on older builds. */
   readonly openTabs?: ObservableSnapshot<readonly SidebarRightOpenTab[]>
+  /** The session on screen, or undefined while a global panel (such as the Team Wiki page) fills the main column. */
+  readonly mounted?: ObservableSnapshot<string | undefined>
+  /** Open a resource in the session on screen; throws when no type claims the address. */
+  openResource?(address: string, options?: SidebarRightTabPlacement): void
 }
 
 /** Where an open from a tab lands. */
