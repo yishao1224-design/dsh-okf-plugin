@@ -44,6 +44,7 @@ import { LibraryError, openLibrary } from './host/library.ts'
 import type { Library } from './host/library.ts'
 import { pickFolder } from './host/picker.ts'
 import { openFile } from './host/opener.ts'
+import { downloadFile } from './host/download.ts'
 import { bundledSkills, skillProvider } from './host/skills.ts'
 import { RunError } from './host/run.ts'
 import { findSkill, isEmptyFolder } from './host/starter.ts'
@@ -211,6 +212,21 @@ function required(record: Record<string, unknown>, key: string): string {
   return value
 }
 
+/**
+ * Resolve a bundle-relative file, as a request error when it leaves the bundle.
+ * @param root - the bundle root.
+ * @param path - the requested path.
+ * @returns the absolute path.
+ * @throws {LibraryError} `bad-path`.
+ */
+function bundlePath(root: string, path: string): string {
+  try {
+    return resolveFile(root, path)
+  } catch (error) {
+    throw new LibraryError('bad-path', (error as Error).message)
+  }
+}
+
 /** What the routes act on. */
 export interface Services {
   readonly library: Library
@@ -238,7 +254,7 @@ function route(methods: readonly string[], handler: Handler): (request: Request,
 }
 
 /** Every handler, keyed by route path. Exported for the smoke test. */
-export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POST')[], handle: (request: Request, services: Services) => Promise<Response> }>> = {
+export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'HEAD' | 'POST')[], handle: (request: Request, services: Services) => Promise<Response> }>> = {
   [ROUTES.library]: {
     methods: ['GET'],
     handle: route(['GET'], async (_request, { library }) => {
@@ -282,19 +298,28 @@ export const handlers: Readonly<Record<string, { methods: readonly ('GET' | 'POS
       return json({ path, kind: await folderKind(path) } satisfies PickFolderAnswer)
     }),
   },
+  [ROUTES.folderKind]: {
+    methods: ['POST'],
+    handle: route(['POST'], async (request) => {
+      const path = required(await body(request), 'path')
+      return json({ path, kind: await folderKind(path) } satisfies PickFolderAnswer)
+    }),
+  },
   [ROUTES.openFile]: {
     methods: ['POST'],
     handle: route(['POST'], async (request, { library }) => {
       const record = await body(request)
       const entry = await library.get(required(record, 'id'))
-      let file: string
-      try {
-        file = resolveFile(entry.root, required(record, 'path'))
-      } catch (error) {
-        throw new LibraryError('bad-path', (error as Error).message)
-      }
-      await openFile(file)
+      await openFile(bundlePath(entry.root, required(record, 'path')))
       return json({ ok: true })
+    }),
+  },
+  [ROUTES.file]: {
+    methods: ['GET', 'HEAD'],
+    handle: route(['GET', 'HEAD'], async (request, { library }) => {
+      const query = Object.fromEntries(new URL(request.url).searchParams)
+      const entry = await library.get(required(query, 'id'))
+      return await downloadFile(entry.root, bundlePath(entry.root, required(query, 'path')), request.method === 'HEAD')
     }),
   },
   [ROUTES.editWorkspace]: {

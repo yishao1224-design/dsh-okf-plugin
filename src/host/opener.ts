@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { LibraryError } from './library.ts'
+import { hasDisplay } from './picker.ts'
 
 /**
  * The command that opens a file with its default app.
@@ -45,6 +46,10 @@ export interface OpenOptions {
  */
 export async function openFile(file: string, options: OpenOptions = {}): Promise<void> {
   if (!(await stat(file).then(info => info.isFile(), () => false))) throw new LibraryError('not-found', 'There is no such file in the bundle.', 404)
+  // xdg-open starts without a display too, and only then fails, unseen.
+  if (options.command === undefined && !hasDisplay(options.platform ?? process.platform)) {
+    throw new LibraryError('no-opener', `The computer running dsh has no display to open files on. The file is ${file}.`, 501)
+  }
   const command = options.command ?? openerCommand(options.platform ?? process.platform, file)
   await new Promise<void>((resolve, reject) => {
     const child = spawn(command.file, [...command.args], { detached: true, stdio: 'ignore', windowsHide: false })
